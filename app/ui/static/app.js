@@ -466,6 +466,12 @@
 
   function closeSidebar() {
     $("sidebar").classList.remove("open");
+    $("scrim").hidden = true;
+  }
+
+  function toggleSidebar() {
+    const open = $("sidebar").classList.toggle("open");
+    $("scrim").hidden = !open;
   }
 
   function bind() {
@@ -485,8 +491,11 @@
       }
     });
 
-    $("menu").addEventListener("click", () => {
-      $("sidebar").classList.toggle("open");
+    $("menu").addEventListener("click", toggleSidebar);
+
+    $("scrim").addEventListener("click", closeSidebar);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeSidebar();
     });
 
     $("toggle-docs").addEventListener("click", () => {

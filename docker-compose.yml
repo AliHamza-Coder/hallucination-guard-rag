@@ -6,5 +6,8 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
+      - company-ai-data:/app/data
     restart: unless-stopped
+
+volumes:
+  company-ai-data:

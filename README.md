@@ -746,17 +746,25 @@ with `OPENAI_API_KEY` set for the full path.
 ## Operations
 
 ```bash
-docker compose up --build -d     # API on :8000, data/ mounted
+docker compose up --build -d     # API on :8000, named volume company-ai-data
 docker compose logs -f api
 ```
 
 - SQLite runs in WAL mode with a 5-second busy timeout (10-second connect
   timeout).
-- `data/` holds `app.db`, `checkpoints.db`, and uploaded documents. Back it up as
-  a unit; the vector and keyword indexes live inside `app.db`.
-- Run `alembic upgrade head` after pulling. `0002` adds
-  `conversations.updated_at` and the messages history index, and is idempotent
-  because `0001` imports live models and may already have created them.
+- Docker keeps SQLite and uploads in the `company-ai-data` named volume, which
+  inherits the image's unprivileged ownership on first creation. That avoids the
+  bind-mount permission trap (`uid 10001` cannot write a root-owned host
+  directory). Back it up with
+  `docker run --rm -v company-ai-data:/data -v "$PWD":/backup alpine tar czf /backup/company-ai-data.tgz -C /data .`.
+- For a local (non-Docker) run, state lives in `./data`: `app.db`,
+  `checkpoints.db`, and uploaded documents. Back either store up as a unit; the
+  vector and keyword indexes live inside `app.db`.
+- The container runs `alembic upgrade head` before Uvicorn starts, so an existing
+  data volume is upgraded in place. For a local run, execute `make migrate` after
+  pulling. `0002` adds `conversations.updated_at` and the messages history index,
+  and is idempotent because `0001` imports live models and may already have
+  created them.
 - Serve the UI over TLS in production and set `UI_COOKIE_SECURE=true`; over plain
   HTTP the cookie is acceptable only on localhost.
 - Ingestion runs inside the API process. Run exactly **one** API replica: the
@@ -843,8 +851,8 @@ docs/superpowers/           # approved design spec + executed plan
   same corpus and history.
 - **No CSRF token.** `SameSite=Strict` is the control; deploy behind TLS with
   `UI_COOKIE_SECURE=true`.
-- **Docker build unverified here.** Docker is not installed in this environment;
-  the same lockfile was verified under the image's Python 3.13.
+- **Docker image tested, not pushed.** The image builds on Python 3.13, runs as
+  an unprivileged user, and migrates the mounted volume on start.
 
 ---
 
