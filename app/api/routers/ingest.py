@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
-from app.api.deps import require_api_key
+from app.api.deps import require_auth
 from app.core.security import enforce_rate, sanitize_filename, validate_upload
 from app.schemas.ingest import IngestResponse
 from app.services.document_service import DocumentService
@@ -24,7 +24,7 @@ def _service(request: Request) -> DocumentService:
 async def ingest(
     request: Request,
     file: UploadFile = File(...),
-    _: None = Depends(require_api_key),
+    _: None = Depends(require_auth),
 ):
     settings = request.app.state.settings
     enforce_rate(request.app.state.ingest_bucket, "single-tenant")
@@ -87,7 +87,7 @@ async def ingest(
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str, request: Request, _: None = Depends(require_api_key)):
+def get_job(job_id: str, request: Request, _: None = Depends(require_auth)):
     from app.core.errors import NotFound
 
     job = _service(request).get_job(job_id)
@@ -97,13 +97,13 @@ def get_job(job_id: str, request: Request, _: None = Depends(require_api_key)):
 
 
 @router.get("/documents")
-def list_documents(request: Request, _: None = Depends(require_api_key)):
+def list_documents(request: Request, _: None = Depends(require_auth)):
     return [d.model_dump() for d in _service(request).list_documents()]
 
 
 @router.delete("/documents/{document_id}", status_code=204)
 async def delete_document(
-    document_id: str, request: Request, _: None = Depends(require_api_key)
+    document_id: str, request: Request, _: None = Depends(require_auth)
 ):
     # Remove from the index first so a failure cannot leave a deleted document
     # searchable; if this succeeds but the DB delete fails, the join in

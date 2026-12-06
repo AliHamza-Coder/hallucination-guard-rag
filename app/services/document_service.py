@@ -30,7 +30,8 @@ class DocumentService:
                 return existing, None, False
 
             self.settings.uploads_dir.mkdir(parents=True, exist_ok=True)
-            dest = self.settings.uploads_dir / f"{sha256}.pdf"
+            suffix = Path(filename).suffix.lower() or ".pdf"
+            dest = self.settings.uploads_dir / f"{sha256}{suffix}"
             if tmp_path != dest:
                 tmp_path.replace(dest)
 

@@ -8,9 +8,10 @@ from sqlalchemy import select
 
 from app.core.config import Settings
 from app.core.errors import CompanyAIError
+from app.core.filetypes import file_type_from_name
 from app.db.models import Chunk, Document
 from app.ingestion.chunker import chunk_text
-from app.ingestion.loader import extract_pdf
+from app.ingestion.extractors import extract_document
 from app.retrieval.base import VectorRow
 
 
@@ -36,7 +37,11 @@ class Indexer:
             doc.status = "processing"
             session.commit()
 
-            text, _meta = extract_pdf(Path(doc.source_path))
+            text, _meta = extract_document(
+                Path(doc.source_path),
+                file_type_from_name(doc.filename)
+                or Path(doc.source_path).suffix.lstrip(".").lower(),
+            )
             chunks = chunk_text(text, doc.filename, self.settings)
 
             rows = list(

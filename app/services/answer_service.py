@@ -9,42 +9,54 @@ import uuid
 from app.core.config import Settings
 from app.core.errors import CompanyAIError
 from app.core.logging import get_logger
-from app.db.models import Conversation, Message
 from app.schemas.chat import ChatResponse
 
 
 class AnswerService:
-    def __init__(self, state, graph, session_factory, settings: Settings):
+    def __init__(self, state, graph, conversations, settings: Settings):
         self.state = state
         self.graph = graph
-        self.session_factory = session_factory
+        self.conversations = conversations
         self.settings = settings
         self.log = get_logger("answer")
 
     async def answer(self, question: str, conversation_id: str | None = None) -> ChatResponse:
         normalized = question.strip()
-        cache_key = (
-            hashlib.sha256(normalized.lower().encode()).hexdigest(),
-            self.state.corpus_version,
-        )
-        cached = self.state.answer_cache.get(cache_key)
-        if cached is not None:
-            return cached.model_copy(
-                update={"conversation_id": conversation_id or cached.conversation_id}
-            )
-
         thread_id = conversation_id or str(uuid.uuid4())
         lock = self.state.thread_locks.setdefault(thread_id, asyncio.Lock())
+
+        # The lock covers the whole turn, not just the model call: history must
+        # be read after the previous turn is persisted, or two concurrent turns
+        # would both answer against stale context.
         async with lock:
+            await asyncio.to_thread(self.conversations.ensure, thread_id, normalized)
+            history = await asyncio.to_thread(
+                self.conversations.load_history,
+                thread_id,
+                self.settings.history_turns,
+                self.settings.history_token_budget,
+            )
+            history_digest = hashlib.sha256(
+                json.dumps(history, sort_keys=True, ensure_ascii=False).encode()
+            ).hexdigest()
+            cache_key = (
+                hashlib.sha256(normalized.lower().encode()).hexdigest(),
+                self.state.corpus_version,
+                history_digest,
+            )
+
             cached = self.state.answer_cache.get(cache_key)
             if cached is not None:
-                return cached.model_copy(update={"conversation_id": thread_id})
+                response = cached.model_copy(update={"conversation_id": thread_id})
+                await asyncio.to_thread(
+                    self.conversations.add_turn, thread_id, normalized, response
+                )
+                return response
 
             started = time.perf_counter()
-            await asyncio.to_thread(self._ensure_conversation, thread_id, normalized)
             try:
                 result = await self.graph.ainvoke(
-                    {"question": normalized},
+                    {"question": normalized, "history": history},
                     {
                         "configurable": {"thread_id": thread_id},
                         "recursion_limit": 8,
@@ -68,40 +80,16 @@ class AnswerService:
                 grounded=bool(result.get("grounded", False)),
                 latency_ms=latency_ms,
             )
-            await asyncio.to_thread(self._persist, thread_id, normalized, response)
+            await asyncio.to_thread(
+                self.conversations.add_turn, thread_id, normalized, response
+            )
             self.state.answer_cache[cache_key] = response
             self.log.info(
                 "answered",
                 thread_id=thread_id,
                 grounded=response.grounded,
                 citations=len(response.citations),
+                rewritten=bool(result.get("rewritten", False)),
                 latency_ms=latency_ms,
             )
             return response
-
-    def _ensure_conversation(self, conversation_id: str, question: str) -> None:
-        with self.session_factory() as session:
-            if session.get(Conversation, conversation_id) is None:
-                session.add(Conversation(id=conversation_id, title=question[:120]))
-                session.commit()
-
-    def _persist(self, conversation_id: str, question: str, response: ChatResponse) -> None:
-        with self.session_factory() as session:
-            session.add(
-                Message(
-                    conversation_id=conversation_id,
-                    role="user",
-                    content=question,
-                )
-            )
-            session.add(
-                Message(
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=response.answer,
-                    sources_json=json.dumps([c.model_dump() for c in response.citations]),
-                    grounded=response.grounded,
-                    latency_ms=response.latency_ms,
-                )
-            )
-            session.commit()

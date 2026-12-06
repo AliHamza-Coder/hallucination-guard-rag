@@ -30,6 +30,31 @@ def pdf_bytes() -> bytes:
 
 
 @pytest.fixture
+def docx_bytes() -> bytes:
+    import io
+
+    from docx import Document
+
+    document = Document()
+    document.add_heading("Refund Policy", level=1)
+    document.add_paragraph("Refunds are processed within 30 days.")
+    document.add_heading("Shipping", level=2)
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Region"
+    table.cell(0, 1).text = "Window"
+    table.cell(1, 0).text = "EU"
+    table.cell(1, 1).text = "14 days"
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def txt_bytes() -> bytes:
+    return b"Refunds are processed within 30 days.\n"
+
+
+@pytest.fixture
 def client(settings):
     with TestClient(create_app(settings)) as c:
         yield c
@@ -94,13 +119,29 @@ class KeywordEmbedder:
 
 
 class FakeChatLLM:
-    """Answers only the seeded refund question; counts real completions."""
+    """Answers only the seeded refund question; counts real completions.
+
+    Records every system prompt so tests can assert that conversation history
+    reached the answer prompt. Rewrite prompts are recognized by their opening
+    line and answered with a standalone refund question.
+    """
 
     def __init__(self) -> None:
         self.calls = 0
+        self.systems: list[str] = []
+        self.rewrites = 0
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, max_tokens: int | None = None) -> str:
         self.calls += 1
+        self.systems.append(system)
+        lowered_system = system.lower()
+        if system.lstrip().startswith("You rewrite follow-up questions"):
+            self.rewrites += 1
+            return "How long are refunds?"
+        if "internal company knowledge assistant" in lowered_system:
+            if "refunds are processed within 30 days" in lowered_system:
+                return "Refunds are processed within 30 days [c1]."
+            return "That is not in the knowledge base."
         if "refund" in user.lower():
             return "Refunds are processed within 30 days [c1]."
         return "That is not in the knowledge base."

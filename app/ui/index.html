@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Company AI</title>
+    <link rel="stylesheet" href="/ui/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-head">
+          <div class="brand">
+            <span class="brand-mark">CA</span>
+            <div>
+              <strong>Company AI</strong>
+              <small>Grounded answers</small>
+            </div>
+          </div>
+          <button id="new-chat" class="btn primary wide" type="button">New chat</button>
+        </div>
+        <nav class="conversations" id="conversations" aria-label="Conversations"></nav>
+        <div class="sidebar-foot">
+          <button id="toggle-docs" class="btn ghost" type="button">Documents</button>
+          <form method="post" action="/ui/logout">
+            <button class="btn ghost" type="submit">Sign out</button>
+          </form>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <button id="menu" class="icon-btn" type="button" aria-label="Open conversations">☰</button>
+          <div class="titles">
+            <h1 id="chat-title">New conversation</h1>
+            <p id="chat-meta">Ask about your company documents</p>
+          </div>
+        </header>
+
+        <section id="messages" class="messages" aria-live="polite"></section>
+
+        <form id="composer" class="composer">
+          <label class="sr-only" for="question">Question</label>
+          <textarea
+            id="question"
+            rows="1"
+            placeholder="Ask a question…"
+            autocomplete="off"
+          ></textarea>
+          <button class="btn primary" type="submit" id="send">Send</button>
+        </form>
+      </main>
+
+      <aside class="docs-panel" id="docs-panel" hidden>
+        <div class="docs-head">
+          <h2>Documents</h2>
+          <button id="close-docs" class="icon-btn" type="button" aria-label="Close documents">×</button>
+        </div>
+        <label class="dropzone" id="dropzone">
+          <input id="file-input" type="file" multiple hidden />
+          <strong>Upload documents</strong>
+          <span id="accept-hint">PDF, DOCX, TXT, MD</span>
+          <span class="muted">Drop files here or click to browse</span>
+        </label>
+        <div id="doc-list" class="doc-list"></div>
+      </aside>
+    </div>
+
+    <div id="toasts" class="toasts" aria-live="assertive"></div>
+    <script src="/ui/static/app.js"></script>
+  </body>
+</html>

@@ -1,13 +1,13 @@
 # Company AI — Grounded RAG Assistant
 
 A single-tenant **FastAPI + LangGraph** service that answers questions over your
-company PDFs with **sentence-level citations**, and **refuses** when the answer is
-not in the corpus.
+company documents (PDF, DOCX, TXT, Markdown) with **sentence-level citations**,
+**multi-turn memory**, and **refuses** when the answer is not in the corpus.
 
-The v1 slice is deliberately narrow: PDF ingestion, hybrid retrieval, a cited
-answer graph, a grounding gate, and an evaluation suite. There is no CRM/SQL tool
-layer, no Google Drive connector, no multi-step router, no multi-tenancy, and no
-web UI yet.
+The slice stays deliberately narrow: multi-format ingestion, hybrid retrieval, a
+cited answer graph with a rewrite step, a grounding gate, conversation history, a
+no-build web UI, and an evaluation suite. There is no CRM/SQL tool layer, no
+Google Drive connector, no multi-step router, and no multi-tenancy.
 
 **Measured result:** 12/12 answerable questions answered with a valid citation,
 10/10 out-of-corpus questions refused with zero citations, **0 hallucinations**
@@ -42,9 +42,12 @@ across a 22-case live Groq run (see [Evaluation](#evaluation)).
 | Answers come only from your documents | Prompt forbids outside knowledge; every sentence must cite a retrieved chunk |
 | Every claim is traceable | Citation IDs map to `chunk_id`, `document_id`, filename, and snippet |
 | No answer beats a wrong answer | Grounding gate returns a refusal with `grounded: false` and `citations: []` |
+| Follow-ups resolve against the thread | Last 6 turns are budgeted into the prompt; referential questions are rewritten before retrieval |
+| History is context, not evidence | Prior turns never supply citations; the grounding gate sees only retrieved chunks |
 | Re-uploading a file is safe | SHA-256 document dedupe plus chunk content-hash reuse |
-| A corpus change cannot serve stale answers | Answer cache key is `(question_hash, corpus_version)` |
+| A corpus or thread change cannot serve stale answers | Answer cache key is `(question_hash, corpus_version, history_hash)` |
 | Secrets never live in code | Required secrets are environment-only; the app refuses to boot without them |
+| Browser access is signed, not stored | Login verifies `APP_API_KEY` and sets a signed HttpOnly `SameSite=Strict` cookie |
 | Failures are typed, not stack traces | Stable error codes (`invalid_file_type`, `rate_limited`, `upstream_unavailable`, …) |
 
 ---
@@ -56,14 +59,14 @@ across a 22-case live Groq run (see [Evaluation](#evaluation)).
 │                                                                        │
 │  POST /ingest                                                          │
 │      │                                                                 │
-│      ├─ extension + MIME + %PDF magic bytes + size + non-empty check   │
+│      ├─ extension + per-type MIME + magic bytes + size + non-empty     │
 │      ├─ stream to temp file, rolling SHA-256, 1 MiB chunks             │
 │      ├─ duplicate? ──► 200 {deduplicated: true}                        │
 │      └─ new? ─────────► documents row + jobs row ──► 202 {job_id}      │
 │                                   │                                    │
 │                     in-process worker (SQLite queue, 1 s poll)         │
 │                                   │                                    │
-│              pypdf ──► word-window chunks ──► OpenAI embeddings        │
+│      pypdf / python-docx / UTF-8 ──► chunks ──► OpenAI embeddings      │
 │                                   │                                    │
 │                    sqlite-vec KNN  +  FTS5 BM25  +  RRF  +  MMR        │
 │                                                                        │
@@ -72,20 +75,17 @@ across a 22-case live Groq run (see [Evaluation](#evaluation)).
 ┌────────────────────────────── ANSWERING ──────────────────────────────┐
 │                                                                        │
 │  POST /chat                                                            │
-│      │  answer cache (question hash + corpus version)                  │
+│      │  load last N turns (token-budgeted)                             │
+│      │  cache: question hash + corpus version + history hash           │
 │      ▼                                                                 │
-│  LangGraph:  retrieve ──► answer ──► ground_check ──► END              │
-│                  │                        │                            │
-│                  │                        ├─ all sentences supported?  │
-│                  │                        │     yes ─► grounded: true  │
-│                  │                        └─ no  ─► strict LLM judge   │
-│                  │                                   (2 s cap)         │
-│                  │                                        │            │
-│                  │                                   unsupported?      │
-│                  │                                        ▼            │
-│                  │                              grounded: false        │
-│                  │                              citations: []          │
-│                  ▼                                                     │
+│  LangGraph: rewrite ─► retrieve ─► answer ─► ground_check ─► END       │
+│                  │          │                    │                     │
+│                  │          │                    ├─ all supported?     │
+│                  │          │                    │    yes ─► grounded  │
+│                  │          │                    └─ no ─► strict judge │
+│                  │          └─ standalone query            (2 s cap)   │
+│                  └─ no-op unless the question is referential           │
+│                                                                        │
 │             refusal branch when retrieval returns nothing              │
 │                                                                        │
 └────────────────────────────────────────────────────────────────────────┘
@@ -93,15 +93,22 @@ across a 22-case live Groq run (see [Evaluation](#evaluation)).
 
 ### Request lifecycle
 
-1. `POST /chat` validates the API key and consumes a rate-limit token.
-2. The normalized question is hashed; a cache hit returns immediately.
-3. A per-conversation `asyncio.Lock` serializes turns on the same thread.
-4. `retrieve` embeds the question, runs vector KNN and FTS5 BM25 in parallel
-   ranking lists, fuses with RRF, then applies MMR to the top 5 chunks.
-5. `answer` sends only those chunks to Groq with a strict citation prompt.
-6. `ground_check` verifies each sentence against its cited chunk; suspect
+1. `POST /chat` authenticates `X-API-Key` or the signed UI cookie, then consumes
+   a rate-limit token.
+2. The last `HISTORY_TURNS` messages are loaded and trimmed to
+   `HISTORY_TOKEN_BUDGET`.
+3. The cache key is `(question_hash, corpus_version, history_hash)`; a hit returns
+   immediately and still persists the turn.
+4. A per-conversation `asyncio.Lock` serializes turns on the same thread.
+5. `rewrite` turns a referential follow-up into a standalone query when history
+   exists; otherwise it is a pass-through.
+6. `retrieve` embeds the standalone query, runs vector KNN and FTS5 BM25 as
+   independent ranked lists, fuses with RRF, then applies MMR to the top 5 chunks.
+7. `answer` sends those chunks plus the conversation (labelled context, not
+   evidence) to Groq with a strict citation prompt.
+8. `ground_check` verifies each sentence against its cited chunk; suspect
    sentences go to a 2-second judge call.
-7. On a cache miss, the response is persisted as `user` + `assistant` messages
+9. On a cache miss, the response is persisted as `user` + `assistant` messages
    and cached.
 
 ---
@@ -122,7 +129,7 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 | Validation | Pydantic | 2.14.4 | Request/response schemas, bounds, serialization |
 | Settings | pydantic-settings | 2.16.4 | Environment/`.env` loading with validation |
 | ORM | SQLAlchemy | 2.1.10 | Declarative models, sessions, SQLite engine |
-| Migrations | Alembic | 1.20.1 | Versioned schema (`0001_initial`) |
+| Migrations | Alembic | 1.20.1 | Versioned schema (`0001_initial`, `0002_conversation_history`) |
 | Database | SQLite | 3.53.1 | Single-file relational store (WAL mode) |
 | Vector index | sqlite-vec | 0.1.9 | Exact KNN inside SQLite via `vec0` virtual table |
 | Keyword index | SQLite FTS5 | built in | BM25 sparse retrieval |
@@ -132,6 +139,8 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 | LLM client | OpenAI Python SDK | 3.65.0 | Groq via OpenAI-compatible base URL; OpenAI embeddings |
 | HTTP client | httpx | 0.29.0 | Transport dependency and retry classification |
 | PDF parsing | pypdf | 7.2.0 | Page text extraction |
+| DOCX parsing | python-docx | 1.2.0 | Paragraphs, heading styles, tables |
+| Signed cookies | itsdangerous | 2.2.0 | Timed, signed UI session tokens |
 | Async SQLite driver | aiosqlite | 0.22.1 | Async checkpointer backend |
 | Multipart uploads | python-multipart | 0.0.34 | `multipart/form-data` parsing |
 | Structured logs | structlog | 26.1.0 | JSON-ish key/value event logs with request IDs |
@@ -167,9 +176,22 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 
 - **Streaming upload with a size ceiling.** The file is written in 1 MiB chunks;
   the request aborts at `MAX_UPLOAD_MB` instead of buffering the whole body.
-- **Three-way file validation.** Extension (`.pdf`), declared MIME
-  (`application/pdf`), and the `%PDF` magic bytes must all agree. A renamed
-  `.exe` is rejected.
+- **Per-format validation.** The enabled allowlist is `pdf,docx,txt,md`
+  (`ENABLED_FILE_TYPES`), validated at startup against a canonical registry.
+  Each upload must match its extension, an accepted MIME type, magic bytes where
+  the format has a signature (`%PDF`, ZIP `PK\x03\x04`), and the size ceiling. A
+  renamed `.exe` is rejected.
+- **One extractor per format.** `pdf` uses pypdf, `docx` uses python-docx, and
+  `txt`/`md` are decoded as UTF-8 with replacement. Every extractor returns
+  `(text, metadata)` behind a single `extract_document(path, type)` seam.
+- **DOCX structure preserved.** Paragraphs are emitted in order; heading styles
+  become Markdown prefixes (`#`, `##`, …); tables are flattened row-wise as
+  `cell | cell` so the values remain retrievable.
+- **Format-agnostic downstream.** Extraction is the only format-aware step.
+  Chunking, embedding, retrieval, citation, and grounding are identical for
+  every supported type.
+- **Real suffixes are kept.** Stored uploads are `{sha256}.{ext}`, so the
+  indexer can re-derive the extractor after a restart or retry.
 - **Filename sanitization.** Path separators are stripped, control characters
   removed, `.`/`..` neutralized, and the name truncated to 200 chars.
 - **Content-addressed dedupe.** SHA-256 is computed while streaming; a duplicate
@@ -187,8 +209,9 @@ declares compatible lower bounds; the lockfile is the reproducible source.
   filename so the model can attribute claims.
 - **Index-then-publish ordering.** Vectors and FTS rows are written before the
   document flips to `ready`; a failed index leaves the document retryable.
-- **Scanned-PDF detection.** Fewer than 20 extractable characters raises
-  `no_extractable_text` (HTTP 422) instead of indexing an empty document.
+- **Scanned-document detection.** Fewer than 20 extractable characters raises
+  `no_extractable_text` (HTTP 422) instead of indexing an empty document. OCR is
+  not supported in this slice.
 
 ### Retrieval
 
@@ -216,6 +239,13 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 - **Grounded prompt contract.** The model is told to use only the supplied
   context, cite every sentence (`[c1]`, `[c2]`, …), treat context as untrusted
   data, and reply with an exact refusal sentence when the answer is absent.
+- **History as context, not evidence.** Recent turns are labelled
+  `CONVERSATION (context only, not evidence)`. They help resolve what the user
+  means, but they can never be cited and cannot satisfy the grounding gate.
+- **Standalone-query rewriting.** A referential follow-up (pronoun, ≤ 4 words, or
+  an "and / what about" opener) is rewritten with a 128-token Groq call before
+  retrieval. Any failure falls back to the raw question, so rewriting can never
+  turn a chat into a 5xx.
 - **Deterministic decoding.** `temperature = 0`.
 - **Budgeted reasoning.** `reasoning_effort = low` and a 1024-token completion
   cap, so reasoning tokens do not consume the answer.
@@ -243,14 +273,19 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 
 ### Caching, concurrency, and limits
 
-- **Answer cache.** Keyed on `(sha256(normalized_question), corpus_version)`.
-  Ingest and delete bump `corpus_version` and clear the cache.
-- **Per-thread locks.** Two simultaneous turns on one `conversation_id` are
-  serialized, preventing interleaved history writes.
-- **Double-checked cache.** The key is re-checked after acquiring the lock to
-  avoid duplicate model calls under contention.
-- **Token buckets.** In-process, per-route: 10 chat requests/min and 5
-  ingest requests/min by default, with burst equal to the rate.
+- **Answer cache.** Keyed on
+  `(sha256(normalized_question), corpus_version, sha256(history))`. Ingest and
+  delete bump `corpus_version` and clear the cache; a new turn changes the
+  history hash. Cache hits still persist the turn.
+- **Whole-turn lock.** An `asyncio.Lock` per `conversation_id` covers history
+  load, cache lookup, model call, and persistence, so concurrent turns cannot
+  answer against stale context or interleave history writes.
+- **Double check under concurrency.** Equivalent questions in different
+  conversations still share the answer cache; the history hash keeps threads
+  separate.
+- **Token buckets.** In-process, per-route: 10 chat requests/min, 5 ingest
+  requests/min, and 5 login attempts/min by default, with burst equal to the
+  rate.
 - **Typed error envelope.** `{"code": "...", "message": "..."}` with stable
   codes and correct status codes.
 
@@ -258,7 +293,20 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 
 - **Environment-only secrets.** `GROQ_API_KEY`, `OPENAI_API_KEY`, and
   `APP_API_KEY` have no defaults; startup fails if they are missing.
-- **Constant-time API key comparison.** `secrets.compare_digest` on `X-API-Key`.
+- **Constant-time API key comparison.** `secrets.compare_digest` on `X-API-Key`
+  and on the login form.
+- **Signed browser sessions.** `POST /ui/login` verifies `APP_API_KEY` and sets
+  `cai_session`: HttpOnly, `SameSite=Strict`, `Path=/`, 7-day `Max-Age`, and
+  `Secure` when `UI_COOKIE_SECURE=true`. The token is an `itsdangerous` timed
+  signature; the signing key derives from `APP_API_KEY` unless
+  `UI_SESSION_SECRET` is set.
+- **Dual authentication.** Protected routes accept a valid `X-API-Key` header
+  **or** a valid session cookie, so scripts and existing clients are unchanged.
+- **CSRF posture.** `SameSite=Strict` plus JSON/multipart same-origin requests.
+  There is no separate CSRF token in this slice; that is a documented residual
+  risk for cross-site deployments.
+- **Login throttling.** Five attempts per minute per IP, using the same token
+  bucket as the other routes.
 - **Prompt-injection posture.** Retrieved text is labelled untrusted data and
   the system prompt forbids following instructions found inside it. This is a
   mitigation, not a proof.
@@ -282,43 +330,63 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 
 ## Multi-turn conversations and chat history
 
-**Status: partial. The storage and threading exist; conversational memory does
-not, and there is no UI or history API yet.**
-
-What is implemented:
+Multi-turn memory, the history API, and a browser UI are implemented.
 
 | Capability | Status | Detail |
 |---|---|---|
 | Conversation IDs | ✅ | `POST /chat` accepts `conversation_id`; omitting it starts a new UUID |
 | Message persistence | ✅ | Every turn writes `user` + `assistant` rows to `messages` |
-| Conversation rows | ✅ | `conversations` table with a title derived from the first question |
+| Conversation rows | ✅ | Title derived from the first question; `updated_at` bumps every turn |
 | Citation persistence | ✅ | Assistant rows store `sources_json` (full citation objects) |
 | Per-thread serialization | ✅ | An `asyncio.Lock` per `conversation_id` |
 | Graph checkpointing | ✅ | `AsyncSqliteSaver` keyed by `thread_id = conversation_id` |
-| History used in the prompt | ❌ | `answer` sends only the current question + retrieved chunks |
-| History API | ❌ | No `GET /conversations` or `GET /conversations/{id}/messages` |
-| Chat history sidebar | ❌ | There is no frontend in this repository |
+| History used in the prompt | ✅ | Last 6 turns (≈2,000 tokens) under a context-only block |
+| Query rewriting | ✅ | Referential follow-ups become standalone retrieval queries |
+| History API | ✅ | List, read, rename, and delete conversations over HTTP |
+| Chat history sidebar | ✅ | Vanilla JS SPA at `/ui` |
 
-The important nuance: LangGraph persists state per thread, but `AgentState`
-holds a single `question` field that is overwritten each turn and never includes
-prior messages in the prompt. So a follow-up like *"and how long does that
-take?"* will not resolve *"that"* from the previous turn. The thread ID gives
-you continuity of identity and storage, not conversational context.
+### Memory rules
 
-### What completing it requires
+- The last `HISTORY_TURNS` messages are loaded, oldest first, and trimmed to
+  `HISTORY_TOKEN_BUDGET`; the **newest** turns win when the budget is tight.
+- The history block is labelled *context only, not evidence*. It helps the model
+  understand the question; it can never supply a fact or a citation.
+- `rewrite` runs only when history exists **and** the question looks referential:
+  ≤ 4 words, contains a pronoun (`it`, `they`, `that`, …), or starts with
+  `and` / `what about` / `how about`.
+- The rewrite call is capped at 128 completion tokens and
+  `REWRITE_TIMEOUT_S`; a timeout or provider error falls back to the raw question.
+- Retrieval uses the standalone question. The answer prompt still receives the
+  user's original wording, plus the history block.
+- The cache key includes a hash of the history, so a new turn cannot return a
+  cached answer computed for a different conversational state.
 
-1. **Conversational memory** — load the last N turns (token-budgeted), add them
-   to the answer prompt, and rewrite follow-up questions into standalone
-   queries before retrieval. Cache keys must then include the turn history, or
-   the cache must be scoped per conversation.
-2. **History API** — `GET /conversations` (id, title, updated_at, message count)
-   and `GET /conversations/{id}/messages` (role, content, citations, grounded,
-   latency).
-3. **UI** — a small frontend with a sidebar listing conversations, a message
-   pane, citation chips, and a "grounded / refused" indicator. None of this
-   exists today; the project is API-only.
+### History API
 
-These are the first items in the [Roadmap](#roadmap).
+| Method | Path | Response |
+|---|---|---|
+| `GET` | `/conversations?limit=50&offset=0` | Summaries, newest first, with `message_count` and preview |
+| `GET` | `/conversations/{id}/messages?limit=200&offset=0` | Conversation summary plus ordered messages and citations |
+| `PATCH` | `/conversations/{id}` | Rename with `{"title": "..."}` |
+| `DELETE` | `/conversations/{id}` | `204`; messages cascade |
+| `GET` | `/capabilities` | Enabled `file_types` and `max_upload_mb` |
+
+Unknown IDs return `404 unknown_conversation`.
+
+### Web UI
+
+Open `http://127.0.0.1:8000/ui` after `make dev`.
+
+- Login page: verifies `APP_API_KEY`, sets the signed session cookie.
+- Sidebar: new chat, conversation list, rename, delete, active state; a drawer
+  on narrow screens.
+- Chat: user/assistant bubbles, typing indicator, citation chips with snippets,
+  and a grounded / refused badge.
+- Documents: drag-and-drop or browse upload, accepted types from
+  `/capabilities`, job polling, status list, delete.
+- Errors surface as toasts from the API's `{code, message}` envelope.
+- No framework, no build step, no new frontend dependency. All model and
+  document text is rendered with `textContent`, not HTML.
 
 ---
 
@@ -362,10 +430,13 @@ and only needed for deployment.
 cp .env.example .env          # fill in the three required keys
 make install                  # uv sync
 make migrate                  # alembic upgrade head
-make dev                      # http://127.0.0.1:8000/docs
+make dev                      # http://127.0.0.1:8000/docs and /ui
 ```
 
-Then ingest a PDF and ask a question:
+Open `http://127.0.0.1:8000/ui` and sign in with `APP_API_KEY`, or use the API:
+
+Then ingest a document and ask a question (PDF, DOCX, TXT, and Markdown are
+accepted):
 
 ```bash
 export APP_API_KEY=$(grep '^APP_API_KEY=' .env | cut -d= -f2-)
@@ -378,6 +449,15 @@ curl -s -X POST http://127.0.0.1:8000/chat \
   -H "X-API-Key: $APP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"question": "How long do refunds take?"}'
+```
+
+For a follow-up, reuse the returned `conversation_id`:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/chat \
+  -H "X-API-Key: $APP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What about shipping?", "conversation_id": "<id>"}'
 ```
 
 ---
@@ -393,7 +473,7 @@ the app refuses to boot if any is missing.
 |---|---|
 | `GROQ_API_KEY` | Chat and grounding judge |
 | `OPENAI_API_KEY` | Embeddings only |
-| `APP_API_KEY` | Sent as `X-API-Key` on every non-health request |
+| `APP_API_KEY` | Sent as `X-API-Key`, and used to sign the UI session cookie |
 
 ### Optional
 
@@ -405,10 +485,11 @@ the app refuses to boot if any is missing.
 | `MAX_COMPLETION_TOKENS` | `1024` | Answer budget |
 | `EMBEDDING_MODEL` | `text-embedding-3-small` | Changing it requires a re-index |
 | `EMBEDDING_DIM` | `1536` | Must match the model |
-| `DATABASE_URL` | `sqlite:///./data/app.db` | SQLite only in v1 |
+| `DATABASE_URL` | `sqlite:///./data/app.db` | SQLite only |
 | `CHECKPOINT_DB` | `data/checkpoints.db` | LangGraph checkpoints |
-| `UPLOADS_DIR` | `data/uploads` | Original PDFs |
+| `UPLOADS_DIR` | `data/uploads` | Original documents (`{sha256}.{ext}`) |
 | `MAX_UPLOAD_MB` | `25` | Hard request cutoff |
+| `ENABLED_FILE_TYPES` | `pdf,docx,txt,md` | Startup-validated allowlist |
 | `CHUNK_TOKENS` | `800` | Approximate token window |
 | `CHUNK_OVERLAP` | `120` | Overlap between windows |
 | `RETRIEVAL_DEPTH` | `30` | Candidates per retriever |
@@ -416,12 +497,20 @@ the app refuses to boot if any is missing.
 | `FUSED_TOP` | `20` | Candidates entering MMR |
 | `FINAL_TOP` | `5` | Chunks sent to the model |
 | `MMR_LAMBDA` | `0.7` | Relevance vs. diversity |
-| `RERANK_ENABLED` | `false` | Reserved; no reranker in v1 |
+| `RERANK_ENABLED` | `false` | Reserved; no reranker yet |
+| `HISTORY_TURNS` | `6` | Prior turns loaded into the prompt |
+| `HISTORY_TOKEN_BUDGET` | `2000` | Token cap for the history block |
+| `REWRITE_ENABLED` | `true` | Standalone-query rewriting |
+| `REWRITE_TIMEOUT_S` | `5.0` | Rewrite call cap before fallback |
 | `CHAT_RATE_PER_MIN` | `10` | Per-process token bucket |
 | `INGEST_RATE_PER_MIN` | `5` | Per-process token bucket |
+| `LOGIN_RATE_PER_MIN` | `5` | Per-IP login attempts |
 | `ANSWER_TIMEOUT_S` | `20` | Per-node run timeout |
 | `WORKER_ENABLED` | `true` | In-process ingestion worker |
 | `WORKER_POLL_S` | `1.0` | Queue poll interval |
+| `UI_SESSION_SECRET` | derived | Overrides the `APP_API_KEY`-derived signing key |
+| `UI_SESSION_MAX_AGE_S` | `604800` | Cookie lifetime (7 days) |
+| `UI_COOKIE_SECURE` | `false` | Set `true` behind TLS |
 
 > **Model note (verified 2026-12):** `llama-3.3-70b-versatile` and
 > `llama-3.1-8b-instant` are no longer available on Groq's free/developer tier.
@@ -431,17 +520,33 @@ the app refuses to boot if any is missing.
 
 ## API reference
 
-All routes except `/health` and `/ready` require `X-API-Key`.
+All routes except `/health`, `/ready`, `/ui/login`, and `/ui/static/*` require
+either `X-API-Key` or a valid `cai_session` cookie. The UI routes are not part
+of the OpenAPI schema.
 
 | Method | Path | Status | Description |
 |---|---|---|---|
-| `POST` | `/ingest` | `202` new / `200` duplicate | Upload a PDF; returns `document_id`, `job_id`, `deduplicated` |
+| `POST` | `/ingest` | `202` new / `200` duplicate | Upload PDF, DOCX, TXT, or MD; returns `document_id`, `job_id`, `deduplicated` |
 | `GET` | `/jobs/{job_id}` | `200` | Job status, attempts, error |
 | `GET` | `/documents` | `200` | List documents and status |
 | `DELETE` | `/documents/{document_id}` | `204` | Remove document, chunks, vectors, and FTS rows |
 | `POST` | `/chat` | `200` | Ask a question; returns answer, citations, grounded flag |
+| `GET` | `/conversations` | `200` | Conversation summaries, newest first |
+| `GET` | `/conversations/{id}/messages` | `200` | Ordered messages with citations |
+| `PATCH` | `/conversations/{id}` | `200` | Rename a conversation |
+| `DELETE` | `/conversations/{id}` | `204` | Delete a conversation and its messages |
+| `GET` | `/capabilities` | `200` | Enabled file types and upload limit |
 | `GET` | `/health` | `200` | Liveness |
 | `GET` | `/ready` | `200` | Readiness + index stats (backend, vector count) |
+
+### Browser routes
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/ui` | SPA shell; redirects to login without a session |
+| `GET`/`POST` | `/ui/login` | Login page / verify key and set cookie |
+| `POST` | `/ui/logout` | Clear the cookie |
+| `GET` | `/ui/static/*` | CSS and JavaScript |
 
 ### `POST /ingest`
 
@@ -498,20 +603,56 @@ A refusal is HTTP 200 with an empty citation list:
 }
 ```
 
+### `GET /conversations`
+
+```json
+[
+  {
+    "id": "0b6f...",
+    "title": "How long do refunds take?",
+    "created_at": "2026-12-06T12:00:00Z",
+    "updated_at": "2026-12-06T12:00:04Z",
+    "message_count": 4,
+    "last_message_preview": "Refunds are processed within 30 days [c1]."
+  }
+]
+```
+
+### `GET /conversations/{id}/messages`
+
+```json
+{
+  "conversation": {
+    "id": "0b6f...",
+    "title": "How long do refunds take?",
+    "created_at": "2026-12-06T12:00:00Z",
+    "updated_at": "2026-12-06T12:00:04Z",
+    "message_count": 2,
+    "last_message_preview": null
+  },
+  "messages": [
+    {"id": "...", "role": "user", "content": "How long do refunds take?", "citations": [], "grounded": null, "latency_ms": 0, "created_at": "..."},
+    {"id": "...", "role": "assistant", "content": "Refunds are processed within 30 days [c1].", "citations": [{"citation_id": "c1", "...": "..."}], "grounded": true, "latency_ms": 842, "created_at": "..."}
+  ]
+}
+```
+
 ### Error codes
 
 | Code | HTTP | Cause |
 |---|---|---|
-| `invalid_file_type` | 400 | Bad extension, MIME, or missing `%PDF` magic |
+| `invalid_file_type` | 400 | Disabled extension, MIME mismatch, or bad magic bytes |
 | `file_too_large` | 413 | Exceeds `MAX_UPLOAD_MB` |
 | `empty_file` | 400 | Zero-byte upload |
-| `no_extractable_text` | 422 | Scanned/image-only PDF |
+| `no_extractable_text` | 422 | Scanned/image-only document (no OCR) |
+| `extraction_failed` | 422 | Parser could not read the file |
 | `unknown_job` / `unknown_document` | 404 | ID not found |
+| `unknown_conversation` | 404 | Conversation ID not found |
 | `embedding_model_mismatch` | 409 | Stored vectors use a different model |
 | `rate_limited` | 429 | Token bucket exhausted |
 | `upstream_empty` | 502 | Model returned an empty completion |
 | `upstream_unavailable` | 503 | Provider failure or graph error |
-| `unauthorized` | 401 | Missing/incorrect `X-API-Key` |
+| `unauthorized` | 401 | Missing/incorrect API key or session cookie |
 
 ---
 
@@ -519,18 +660,19 @@ A refusal is HTTP 200 with an empty citation list:
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `documents` | One row per uploaded PDF | `id`, `filename`, `sha256` (unique), `status`, `error` |
+| `documents` | One row per uploaded document | `id`, `filename`, `sha256` (unique), `status`, `error` |
 | `chunks` | Chunk text + embedding | `document_id`, `ordinal`, `content`, `content_hash`, `embedding`, `dim` |
 | `jobs` | Ingestion queue | `document_id`, `status`, `attempts`, `error`, timestamps |
-| `conversations` | Chat threads | `id`, `title`, `created_at` |
-| `messages` | Turn history | `conversation_id`, `role`, `content`, `sources_json`, `grounded`, `latency_ms` |
+| `conversations` | Chat threads | `id`, `title`, `created_at`, `updated_at` |
+| `messages` | Turn history | `conversation_id`, `role`, `content`, `sources_json`, `grounded`, `latency_ms`, `created_at` |
 | `chunks_vec` | sqlite-vec virtual table | `chunk_id`, `embedding FLOAT[1536]` |
 | `chunks_fts` | FTS5 virtual table | `chunk_id`, `content` (unicode61 tokenizer) |
 | `chunk_index_map` | Chunk → document mapping for index maintenance | `chunk_id`, `document_id` |
 | `alembic_version` | Schema version | `version_num` |
 
 Unique constraints: `documents.sha256` (dedupe) and
-`(document_id, content_hash)` on chunks (idempotent re-index).
+`(document_id, content_hash)` on chunks (idempotent re-index). Messages are
+indexed on `(conversation_id, created_at)` for ordered history reads.
 
 ---
 
@@ -544,7 +686,7 @@ make lint        # ruff
 make typecheck   # mypy
 ```
 
-Current state: **54 tests passed**, Ruff clean, mypy clean across 51 source
+Current state: **111 tests passed**, Ruff clean, mypy clean across 63 source
 files. The same frozen lockfile also passes under Python 3.13, which is what the
 container uses.
 
@@ -610,10 +752,15 @@ docker compose logs -f api
 
 - SQLite runs in WAL mode with a 5-second busy timeout (10-second connect
   timeout).
-- `data/` holds `app.db`, `checkpoints.db`, and uploaded PDFs. Back it up as a
-  unit; the vector and keyword indexes live inside `app.db`.
-- Ingestion runs inside the API process. Run exactly **one** API replica in v1:
-  the job queue is a single SQLite table, so a second replica could double-claim
+- `data/` holds `app.db`, `checkpoints.db`, and uploaded documents. Back it up as
+  a unit; the vector and keyword indexes live inside `app.db`.
+- Run `alembic upgrade head` after pulling. `0002` adds
+  `conversations.updated_at` and the messages history index, and is idempotent
+  because `0001` imports live models and may already have created them.
+- Serve the UI over TLS in production and set `UI_COOKIE_SECURE=true`; over plain
+  HTTP the cookie is acceptable only on localhost.
+- Ingestion runs inside the API process. Run exactly **one** API replica: the
+  job queue is a single SQLite table, so a second replica could double-claim
   jobs.
 - The worker retries a failed job up to 3 times, then marks both the job and the
   document `failed` with the error text.
@@ -630,22 +777,27 @@ docker compose logs -f api
 app/
 ├── main.py                 # create_app factory, lifespan, state, routers
 ├── api/
-│   ├── deps.py             # API key auth
-│   └── routers/            # chat, ingest, health
+│   ├── auth.py             # signed session issue/verify
+│   ├── deps.py             # header-or-cookie authentication
+│   └── routers/            # chat, ingest, health, conversations, ui
 ├── agent/
 │   ├── graph.py            # LangGraph wiring, retry/timeout policies
-│   ├── nodes.py            # retrieve, answer, ground_check, refusal
+│   ├── nodes.py            # rewrite, retrieve, answer, ground_check, refusal
+│   ├── rewrite.py          # referential-question heuristic
 │   └── state.py            # AgentState TypedDict
 ├── core/
-│   ├── config.py           # Settings (env-only secrets)
+│   ├── config.py           # Settings (env-only secrets, file-type allowlist)
 │   ├── errors.py           # typed domain errors
+│   ├── filetypes.py        # supported types, MIME sets, magic bytes
 │   ├── logging.py          # structlog setup
-│   └── security.py         # upload validation, token bucket
+│   └── security.py         # per-format upload validation, token bucket
 ├── db/
 │   ├── base.py             # engine, session factory, SQLite pragmas
+│   ├── migrations/         # Alembic env + 0001_initial + 0002_conversation_history
 │   └── models.py           # Document, Chunk, Job, Conversation, Message
 ├── ingestion/
-│   ├── loader.py           # pypdf extraction
+│   ├── extractors/         # pdf, docx, plain-text registry
+│   ├── loader.py           # backward-compatible extract_pdf wrapper
 │   ├── chunker.py          # word-window chunking + content hashes
 │   ├── indexer.py          # idempotent embed + index
 │   └── worker.py           # SQLite job queue consumer
@@ -660,12 +812,14 @@ app/
 │   └── factory.py          # backend selection
 ├── services/
 │   ├── rag_service.py      # hybrid retrieval orchestration
-│   ├── answer_service.py   # cache, locks, persistence
+│   ├── answer_service.py   # history, cache, locks, persistence
+│   ├── conversation_service.py # list/read/rename/delete, history trimming
 │   └── document_service.py # upload/dedupe/list/delete
 ├── schemas/                # Pydantic request/response models
-├── prompts/                # answer.md, ground_check.md
+├── prompts/                # answer.md, ground_check.md, rewrite.md
+├── ui/                     # no-build SPA: login, index, app.js, styles.css
 └── evals/                  # golden cases + threshold runner
-alembic/                    # migration environment + 0001_initial
+alembic.ini                 # Alembic entry point
 scripts/                    # live hallucination check
 tests/                      # unit + integration suites
 docs/superpowers/           # approved design spec + executed plan
@@ -675,15 +829,20 @@ docs/superpowers/           # approved design spec + executed plan
 
 ## Known limitations
 
-- **No conversational memory.** Follow-up questions do not see prior turns; see
-  [Multi-turn conversations](#multi-turn-conversations-and-chat-history).
-- **No history API and no UI.** The project is API-only; there is no sidebar.
-- **No OCR.** Image-only PDFs are rejected with `no_extractable_text`.
-- **Single replica only.** The SQLite job queue is not multi-process safe.
-- **SQLite only.** `DATABASE_URL` must be a SQLite URL in v1.
+- **Rewrite is heuristic.** A short non-referential question can trigger one
+  extra cheap completion; a referential question with no pronoun may skip it.
+- **Complex DOCX layouts.** Text boxes, floating shapes, and nested content can
+  extract imperfectly. Paragraphs, headings, and tables are covered.
+- **No OCR.** Image-only documents are rejected with `no_extractable_text`.
+- **Single replica only.** The SQLite job queue and in-process caches are not
+  multi-process safe.
+- **SQLite only.** `DATABASE_URL` must be a SQLite URL.
 - **No reranker.** The flag and seam exist, but `RERANK_ENABLED` is off.
 - **No streaming.** Responses are returned whole.
-- **No multi-tenancy.** One corpus and one API key per deployment.
+- **No per-user accounts.** One workspace key; every browser session sees the
+  same corpus and history.
+- **No CSRF token.** `SameSite=Strict` is the control; deploy behind TLS with
+  `UI_COOKIE_SECURE=true`.
 - **Docker build unverified here.** Docker is not installed in this environment;
   the same lockfile was verified under the image's Python 3.13.
 
@@ -691,18 +850,15 @@ docs/superpowers/           # approved design spec + executed plan
 
 ## Roadmap
 
-1. **Multi-turn memory + history API** — standalone-question rewriting, last-N
-   turns in the prompt, cache scoping, `GET /conversations` and
-   `GET /conversations/{id}/messages`.
-2. **Web UI** — conversation sidebar, message pane, citation chips, grounded
-   status.
-3. **pgvector/Postgres** behind the existing `VectorStore` protocol.
-4. **Durable worker** (Redis/RQ or Postgres `SKIP LOCKED`) before horizontal
+1. **pgvector/Postgres** behind the existing `VectorStore` protocol.
+2. **Durable worker** (Redis/RQ or Postgres `SKIP LOCKED`) before horizontal
    scaling.
-5. **Tool layer** — CRM and SQL tools plus a routing node.
-6. **Reranker** — cross-encoder or provider rerank after RRF.
-7. **Multi-tenant scoping** — per-tenant corpora and quotas.
-8. **Streaming answers** with incremental citation rendering.
+3. **Tool layer** — CRM and SQL tools plus a routing node.
+4. **Reranker** — cross-encoder or provider rerank after RRF.
+5. **Multi-tenant scoping** — per-tenant corpora, accounts, and quotas.
+6. **Streaming answers** with incremental citation rendering.
+7. **OCR** for scanned documents.
+8. **CSV/XLSX/HTML** extractors on the same registry.
 
 ---
 

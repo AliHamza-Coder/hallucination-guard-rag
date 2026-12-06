@@ -5,9 +5,11 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.agent.graph import build_graph
-from app.api.routers import chat, health, ingest
+from app.api.routers import chat, conversations, health, ingest
+from app.api.routers import ui as ui_router
 from app.core.config import Settings, get_settings
 from app.core.errors import CompanyAIError
 from app.core.logging import configure_logging
@@ -19,6 +21,7 @@ from app.ingestion.worker import Worker
 from app.llm.client import ChatLLM
 from app.llm.embeddings import Embedder
 from app.retrieval.factory import build_store
+from app.services.conversation_service import ConversationService
 from app.services.rag_service import RagService
 
 
@@ -83,14 +86,25 @@ def create_app(
     app.state.corpus_version = 0
     app.state.answer_cache = {}
     app.state.thread_locks = {}
+    app.state.conversations = ConversationService(session_f, s)
     app.state.chat_bucket = TokenBucket(s.chat_rate_per_min, burst=s.chat_rate_per_min)
     app.state.ingest_bucket = TokenBucket(
         s.ingest_rate_per_min, burst=s.ingest_rate_per_min
+    )
+    app.state.login_bucket = TokenBucket(
+        s.login_rate_per_min, burst=s.login_rate_per_min
     )
 
     app.include_router(health.router)
     app.include_router(ingest.router)
     app.include_router(chat.router)
+    app.include_router(conversations.router)
+    app.include_router(ui_router.router)
+    app.mount(
+        "/ui/static",
+        StaticFiles(directory=str(ui_router.UI_DIR / "static")),
+        name="ui-static",
+    )
 
     @app.exception_handler(CompanyAIError)
     async def _domain_error(_: Request, exc: CompanyAIError) -> JSONResponse:

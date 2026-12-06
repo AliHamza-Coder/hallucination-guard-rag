@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in · Company AI</title>
+    <link rel="stylesheet" href="/ui/static/styles.css" />
+  </head>
+  <body class="login-body">
+    <main class="login-card">
+      <div class="brand large">
+        <span class="brand-mark">CA</span>
+        <div>
+          <strong>Company AI</strong>
+          <small>Grounded answers over your documents</small>
+        </div>
+      </div>
+      <h1>Sign in</h1>
+      <p class="muted">Enter the workspace API key to open the assistant.</p>
+      <!-- error -->
+      <form method="post" action="/ui/login" class="login-form">
+        <label for="api_key">API key</label>
+        <input
+          id="api_key"
+          name="api_key"
+          type="password"
+          required
+          autofocus
+          autocomplete="current-password"
+          spellcheck="false"
+        />
+        <button class="btn primary wide" type="submit">Open workspace</button>
+      </form>
+      <p class="fineprint">
+        The key is verified on the server and stored as a signed HttpOnly cookie.
+      </p>
+    </main>
+  </body>
+</html>

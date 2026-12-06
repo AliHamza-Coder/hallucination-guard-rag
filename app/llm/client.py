@@ -19,7 +19,12 @@ class ChatLLM:
             timeout=settings.answer_timeout_s,
         )
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(
+        self,
+        system: str,
+        user: str,
+        max_tokens: int | None = None,
+    ) -> str:
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -28,7 +33,7 @@ class ChatLLM:
             model=self.settings.groq_model,
             messages=messages,
             temperature=0,
-            max_completion_tokens=self.settings.max_completion_tokens,
+            max_completion_tokens=max_tokens or self.settings.max_completion_tokens,
             reasoning_effort=self.settings.groq_reasoning_effort,
         )
         content = response.choices[0].message.content

@@ -34,5 +34,5 @@ def session_factory(engine: Engine):
 
 def sqlite_path_from_url(url: str) -> str:
     if not url.startswith("sqlite"):
-        raise ValueError("v1 supports sqlite URLs only")
+        raise ValueError("only sqlite URLs are supported")
     return url.removeprefix("sqlite:///")

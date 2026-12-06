@@ -6,9 +6,7 @@ from collections import defaultdict
 
 from app.core.config import Settings
 from app.core.errors import CompanyAIError, RateLimited
-
-ALLOWED_EXTENSIONS = {".pdf"}
-ALLOWED_MIME = {"application/pdf"}
+from app.core.filetypes import MAGIC_BY_TYPE, MIME_BY_TYPE, file_type_from_name
 
 
 def sanitize_filename(name: str | None) -> str:
@@ -29,13 +27,29 @@ def validate_upload(
     settings: Settings,
 ) -> None:
     safe = sanitize_filename(filename)
-    suffix = "." + safe.rsplit(".", 1)[-1].lower() if "." in safe else ""
-    if suffix not in ALLOWED_EXTENSIONS:
-        raise CompanyAIError("invalid_file_type", "Only PDF uploads are supported")
-    if content_type and content_type.split(";")[0].strip() not in ALLOWED_MIME:
-        raise CompanyAIError("invalid_file_type", "Content-Type must be application/pdf")
-    if not head.startswith(b"%PDF"):
-        raise CompanyAIError("invalid_file_type", "File is not a valid PDF")
+    file_type = file_type_from_name(safe)
+    if file_type is None or file_type not in settings.file_types:
+        enabled = ", ".join(f".{item}" for item in settings.file_types)
+        raise CompanyAIError(
+            "invalid_file_type",
+            f"Unsupported file type. Enabled: {enabled}",
+        )
+
+    if content_type:
+        base = content_type.split(";")[0].strip().lower()
+        if base not in MIME_BY_TYPE[file_type]:
+            raise CompanyAIError(
+                "invalid_file_type",
+                f"Content-Type '{base}' is not valid for .{file_type}",
+            )
+
+    magic = MAGIC_BY_TYPE.get(file_type)
+    if magic and not head.startswith(magic):
+        raise CompanyAIError(
+            "invalid_file_type",
+            f"File does not look like a valid {file_type.upper()} file",
+        )
+
     if size > settings.max_upload_mb * 1024 * 1024:
         raise CompanyAIError(
             "file_too_large", f"File exceeds {settings.max_upload_mb} MB limit", 413

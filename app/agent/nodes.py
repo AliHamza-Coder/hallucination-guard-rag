@@ -7,13 +7,16 @@ from pathlib import Path
 import httpx
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
+from app.agent.rewrite import is_referential
 from app.agent.state import AgentState
+from app.core.config import Settings
 from app.llm.client import ChatLLM
 from app.services.rag_service import RagService
 
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 ANSWER_PROMPT = (PROMPTS / "answer.md").read_text(encoding="utf-8")
 GROUND_PROMPT = (PROMPTS / "ground_check.md").read_text(encoding="utf-8")
+REWRITE_PROMPT = (PROMPTS / "rewrite.md").read_text(encoding="utf-8")
 REFUSAL = "That is not in the knowledge base."
 
 _CITATION_GROUP_RE = re.compile(r"\[([^\]]*c\d+[^\]]*)\]")
@@ -96,9 +99,45 @@ def _context_block(contexts: dict[str, str]) -> str:
     return "\n\n".join(f"[{label}] {text}" for label, text in contexts.items())
 
 
-def make_nodes(rag: RagService, llm: ChatLLM, judge_timeout: float = 2.0):
+def _history_block(history: list[dict[str, str]]) -> str:
+    if not history:
+        return "(no previous turns)"
+    lines: list[str] = []
+    for turn in history:
+        role = "User" if turn.get("role") == "user" else "Assistant"
+        content = (turn.get("content") or "").strip()
+        if content:
+            lines.append(f"{role}: {content}")
+    return "\n".join(lines) if lines else "(no previous turns)"
+
+
+def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout: float = 2.0):
+    async def rewrite(state: AgentState) -> AgentState:
+        question = state["question"]
+        history = state.get("history") or []
+        if not settings.rewrite_enabled or not history or not is_referential(question):
+            return {"standalone_question": question, "rewritten": False}
+
+        prompt = REWRITE_PROMPT.format(
+            history=_history_block(history),
+            question=question,
+        )
+        try:
+            text = await asyncio.wait_for(
+                asyncio.to_thread(llm.complete, prompt, question, 128),
+                timeout=settings.rewrite_timeout_s,
+            )
+            cleaned = text.strip().strip("\"'").splitlines()[0].strip()
+            return {
+                "standalone_question": cleaned[:500] or question,
+                "rewritten": bool(cleaned),
+            }
+        except Exception:  # noqa: BLE001 - rewrite failure must never 5xx
+            return {"standalone_question": question, "rewritten": False}
+
     async def retrieve(state: AgentState) -> AgentState:
-        hits = await asyncio.to_thread(rag.retrieve, state["question"])
+        query = state.get("standalone_question") or state["question"]
+        hits = await asyncio.to_thread(rag.retrieve, query)
         contexts = {f"c{i + 1}": hit.content for i, hit in enumerate(hits)}
         citations = [
             {
@@ -118,7 +157,9 @@ def make_nodes(rag: RagService, llm: ChatLLM, judge_timeout: float = 2.0):
 
     async def answer(state: AgentState) -> AgentState:
         prompt = ANSWER_PROMPT.format(
-            context=_context_block(state["contexts"]), question=state["question"]
+            context=_context_block(state["contexts"]),
+            history=_history_block(state.get("history") or []),
+            question=state["question"],
         )
         text = await asyncio.to_thread(llm.complete, prompt, state["question"])
         return {"answer": text}
@@ -156,6 +197,7 @@ def make_nodes(rag: RagService, llm: ChatLLM, judge_timeout: float = 2.0):
         return {"answer": REFUSAL, "grounded": False, "citations": []}
 
     return {
+        "rewrite": rewrite,
         "retrieve": retrieve,
         "answer": answer,
         "ground_check": ground_check,
