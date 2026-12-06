@@ -1,6 +1,6 @@
 # Company AI — RAG Core Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Ship a single-tenant PDF RAG service with hybrid retrieval, cited answers, honest refusal, and a runnable eval suite.
 
@@ -74,7 +74,7 @@
 **Interfaces:**
 - Produces: `get_settings() -> Settings`; `Settings` fields (`groq_api_key`, `openai_api_key`, `app_api_key`, `database_url`, `uploads_dir`, `groq_model`, `embedding_model`, ...); `CompanyAIError(code, message, status_code)`; FastAPI `create_app() -> FastAPI`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/unit/test_config.py
@@ -108,12 +108,12 @@ def test_health(settings):
         assert r.json()["status"] == "ok"
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `uv run pytest tests/unit/test_config.py tests/integration/test_health.py -q`
 Expected: FAIL (`ModuleNotFoundError: app.core.config`).
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```toml
 # pyproject.toml
@@ -233,12 +233,12 @@ def settings(tmp_path):
                     uploads_dir=tmp_path / "uploads")
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `uv sync && uv run pytest tests/unit/test_config.py tests/integration/test_health.py -q`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git init && git add -A && git commit -m "feat: scaffold app, config, health"
@@ -255,7 +255,7 @@ git init && git add -A && git commit -m "feat: scaffold app, config, health"
 **Interfaces:**
 - Produces: `Base`, `Document`, `Chunk`, `Job`, `Conversation`, `Message`, `make_engine(url) -> Engine`, `session_factory(engine)`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_tables_and_cascade(tmp_path):
@@ -274,12 +274,12 @@ def test_tables_and_cascade(tmp_path):
         assert s.query(Chunk).count() == 0
 ```
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 Run: `uv run pytest tests/unit/test_models.py -q`
 Expected: FAIL (`ModuleNotFoundError: app.db`).
 
-- [ ] **Step 3: Implement models**
+- [x] **Step 3: Implement models**
 
 ```python
 # app/db/base.py
@@ -372,12 +372,12 @@ class Message(Base):
 
 Alembic: `alembic.ini` points `script_location = app/db/migrations`; `env.py` imports `Base`/`models` and reads `DATABASE_URL`. Initial revision calls `Base.metadata.create_all(bind=op.get_bind())` in `upgrade()` and `Base.metadata.drop_all` in `downgrade()` — acceptable for the first migration and identical to autogenerate output.
 
-- [ ] **Step 4: Run tests**
+- [x] **Step 4: Run tests**
 
 Run: `uv run pytest tests/unit/test_models.py -q && uv run alembic upgrade head`
 Expected: PASS, migration applies.
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: db models and initial migration"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: db models and initial migration"`
 
 ---
 
@@ -391,7 +391,7 @@ Expected: PASS, migration applies.
 **Interfaces:**
 - Produces: `validate_upload(filename, content_type, head: bytes, size: int, settings) -> None`; `DocumentService.create_or_get(stream, filename, content_type) -> tuple[Document, Job | None]`; `doc_repo.get(id)`, `list_documents()`, `delete(id)`; `POST /ingest -> 202 {document_id, job_id}`, `GET /jobs/{id}`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```python
 def test_rejects_bad_magic(settings):
@@ -415,9 +415,9 @@ def test_dedupe(client, pdf_bytes):
     assert r1.json()["document_id"] == r2.json()["document_id"]
 ```
 
-- [ ] **Step 2: Verify FAIL** — `uv run pytest tests/unit/test_upload_validation.py tests/integration/test_ingest.py -q`
+- [x] **Step 2: Verify FAIL** — `uv run pytest tests/unit/test_upload_validation.py tests/integration/test_ingest.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `validate_upload`: extension in `{.pdf}`, declared type `application/pdf`, `head.startswith(b"%PDF")`, `size <= max_upload_mb * 1024 * 1024`; errors with codes `invalid_file_type`, `file_too_large`.
 `sanitize_filename`: `Path(name).name`, strip control chars, cap 200 chars, default `upload.pdf`.
@@ -426,9 +426,9 @@ Router: `async def ingest(file: UploadFile, ...)`; read in 1 MB chunks via `awai
 `GET /jobs/{id}` returns `{id, status, attempts, error, document_id}`.
 Auth dependency compares `X-API-Key` with `secrets.compare_digest` and raises 401 `unauthorized`.
 
-- [ ] **Step 4: Tests PASS** — `uv run pytest tests/unit/test_upload_validation.py tests/integration/test_ingest.py -q`
+- [x] **Step 4: Tests PASS** — `uv run pytest tests/unit/test_upload_validation.py tests/integration/test_ingest.py -q`
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: PDF upload, dedupe, job creation"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: PDF upload, dedupe, job creation"`
 
 ---
 
@@ -441,7 +441,7 @@ Auth dependency compares `X-API-Key` with `secrets.compare_digest` and raises 40
 **Interfaces:**
 - Produces: `extract_pdf(path: Path) -> tuple[str, dict]` (text, metadata) raising `CompanyAIError("no_extractable_text")`; `ChunkData(ordinal, content, token_count, content_hash)`; `chunk_text(text, filename, settings) -> list[ChunkData]`; `embedding_text(filename, content) -> str`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```python
 def test_chunks_have_structural_header(settings):
@@ -463,17 +463,17 @@ def test_loader_extracts_fixture(tmp_path, pdf_bytes):
     assert "company policy" in text.lower() and meta["pages"] == 1
 ```
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `token_count` uses a deterministic approximation: `max(1, len(text.split())) * 1.3` is not stable enough; use whitespace-word count (`len(re.findall(r"\S+", text))`) and document that it is a proxy. Chunking is by word windows: `words_per_chunk = int(chunk_tokens / 1.3)`, overlap words = `int(chunk_overlap / 1.3)`; split on word boundaries; join with single spaces.
 `content = f"{filename} > document\n{chunk_body}"`; `content_hash = sha256(content.encode()).hexdigest()`.
 `loader`: `PdfReader`; join page texts with `\n\n`; if `len(text.strip()) < 20` → `no_extractable_text`; metadata `{"pages": len(reader.pages)}`.
 
-- [ ] **Step 4: Tests PASS**
+- [x] **Step 4: Tests PASS**
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: PDF loader and chunker"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: PDF loader and chunker"`
 
 ---
 
@@ -486,7 +486,7 @@ def test_loader_extracts_fixture(tmp_path, pdf_bytes):
 **Interfaces:**
 - Produces: `Embedder.embed(texts: list[str]) -> list[list[float]]`; `SearchHit(chunk_id, document_id, filename, content, score)`; `VectorStore` protocol (`upsert`, `search`, `keyword_search`, `delete_document`, `stats`); `rrf_fuse(rankings: list[list[SearchHit]], k=60) -> list[SearchHit]`; `mmr(hits, query_vec, k, lam) -> list[SearchHit]`; `build_store(settings, session, embedder)`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```python
 def test_rrf_boosts_agreement():
@@ -510,9 +510,9 @@ def test_cosine_and_store_roundtrip(tmp_path, settings):
     assert store.keyword_search("shipping", k=1)[0].chunk_id == "c2"
 ```
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `Embedder` wraps `openai.OpenAI(api_key=...)`; `embed` batches 100, `model=settings.embedding_model`, `dimensions=settings.embedding_dim`, retries 3 with jitter.
 `SqliteVecStore.__init__`: create `chunks_vec` virtual table `vec0(embedding float[dim])` if sqlite-vec loads; create `chunks_fts` FTS5 table over `content` keyed by `chunk_id`; on any extension error, `factory` returns `NumpyStore`.
@@ -523,9 +523,9 @@ def test_cosine_and_store_roundtrip(tmp_path, settings):
 `rrf_fuse`: for each list, `score[id] += 1/(k + rank + 1)`; merge metadata; sort desc.
 `mmr`: iterative selection maximizing `lam*sim(d,q) - (1-lam)*max(sim(d,selected))`.
 
-- [ ] **Step 4: Tests PASS** — `uv run pytest tests/unit/test_fusion.py tests/unit/test_store.py -q`
+- [x] **Step 4: Tests PASS** — `uv run pytest tests/unit/test_fusion.py tests/unit/test_store.py -q`
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: embeddings, hybrid store, RRF/MMR"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: embeddings, hybrid store, RRF/MMR"`
 
 ---
 
@@ -539,7 +539,7 @@ def test_cosine_and_store_roundtrip(tmp_path, settings):
 **Interfaces:**
 - Produces: `Indexer.index_document(document_id) -> int` (chunks written); `Worker.run_once() -> bool` (True if a job ran); `Worker.start()/stop()`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```python
 def test_reindex_is_idempotent(tmp_path, settings, pdf_bytes, fake_embedder):
@@ -552,17 +552,17 @@ def test_failure_records_error(tmp_path, settings):
     ...
 ```
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `Indexer.index_document`: load document; `extract_pdf`; `chunk_text`; existing = `{(content_hash): chunk}`; delete removed hashes; embed only new hashes in batches of 100; `store.upsert_document`; set document `ready`. Re-running with identical content performs no embedding calls (test asserts embedder call count == 0 on second run).
 `Worker`: async task polling every 1 s; `claim_next_job()` uses `UPDATE jobs SET status='running', attempts=attempts+1, started_at=... WHERE id=(SELECT id ... status='queued' LIMIT 1) RETURNING id`; run `indexer` via `asyncio.to_thread`; success → `succeeded`; exception → if attempts >= 3 `failed` else back to `queued` with error recorded; document status mirrors job.
 Lifespan starts worker unless `settings.worker_enabled` is false; stop cancels task and awaits it.
 
-- [ ] **Step 4: Tests PASS**
+- [x] **Step 4: Tests PASS**
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: idempotent ingestion worker"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: idempotent ingestion worker"`
 
 ---
 
@@ -575,15 +575,15 @@ Lifespan starts worker unless `settings.worker_enabled` is false; stop cancels t
 **Interfaces:**
 - Produces: `RagService.retrieve(question: str) -> list[SearchHit]` returning ≤ `final_top`; raises `CompanyAIError("embedding_model_mismatch")` when stored model differs.
 
-- [ ] **Step 1: Failing test** — seed three chunks where one matches only by keyword (`"ISO-9001"`), one only by meaning; assert the identifier chunk appears in top 3.
+- [x] **Step 1: Failing test** — seed three chunks where one matches only by keyword (`"ISO-9001"`), one only by meaning; assert the identifier chunk appears in top 3.
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement** — embed query; run `store.search` and `store.keyword_search` with `retrieval_depth`; `rrf_fuse`; truncate to `fused_top`; `mmr` to `final_top`; attach `[c1..cN]` citation IDs in order (index = position + 1).
+- [x] **Step 3: Implement** — embed query; run `store.search` and `store.keyword_search` with `retrieval_depth`; `rrf_fuse`; truncate to `fused_top`; `mmr` to `final_top`; attach `[c1..cN]` citation IDs in order (index = position + 1).
 
-- [ ] **Step 4: PASS**
+- [x] **Step 4: PASS**
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: hybrid retrieval service"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: hybrid retrieval service"`
 
 ---
 
@@ -596,7 +596,7 @@ Lifespan starts worker unless `settings.worker_enabled` is false; stop cancels t
 **Interfaces:**
 - Produces: `AgentState` (TypedDict: `question`, `chunk_ids`, `contexts`, `answer`, `citations`, `grounded`, `error`); `build_graph(settings, rag, llm, checkpointer) -> CompiledStateGraph`; `ChatLLM.complete(system, user) -> str`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```python
 def test_unsupported_sentence_is_stripped():
@@ -612,9 +612,9 @@ def test_graph_refuses_when_no_chunks(fake_graph_deps):
     assert "knowledge base" in result["answer"].lower()
 ```
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `ChatLLM.complete`: OpenAI client pointed at `groq_base_url`; `temperature=0`, `max_completion_tokens`, `reasoning_effort="low"`; if `response.choices[0].message.content` is empty → raise `CompanyAIError("upstream_empty", ..., 502)`; 429/5xx retried at graph layer.
 `nodes.retrieve`: `await asyncio.to_thread(rag.retrieve, q)`; builds `contexts` dict `{f"c{i}": hit.content}`; returns `chunk_ids` and `contexts`.
@@ -625,9 +625,9 @@ def test_graph_refuses_when_no_chunks(fake_graph_deps):
 `graph.build_graph`: `StateGraph(AgentState)`, async node functions, `set_node_defaults(retry_policy=RetryPolicy(max_attempts=3, retry_on=retryable), timeout=TimeoutPolicy(run_timeout=settings.answer_timeout_s, idle_timeout=8))`, edges per spec; compile with `AsyncSqliteSaver`.
 `retryable(exc)`: true for `openai.RateLimitError`, `openai.APITimeoutError`, `httpx.TimeoutException`, and 5xx.
 
-- [ ] **Step 4: PASS**
+- [x] **Step 4: PASS**
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: langgraph answer graph with grounding gate"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: langgraph answer graph with grounding gate"`
 
 ---
 
@@ -641,7 +641,7 @@ def test_graph_refuses_when_no_chunks(fake_graph_deps):
 **Interfaces:**
 - Produces: `POST /chat` with body `{question, conversation_id?}` → `{conversation_id, answer, citations[], grounded, latency_ms}`; `AnswerService.answer(question, conversation_id) -> ChatResponse`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```python
 def test_chat_returns_citations(client, seeded_corpus, fake_llm):
@@ -659,16 +659,16 @@ def test_cache_key_includes_corpus_version(client, ...):
     # same question twice → one LLM call; after ingest → two calls
 ```
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `AnswerService`: in-memory `dict[(question_hash, corpus_version)] -> ChatResponse`; `corpus_version` is an app-state integer bumped by successful ingest/delete; `thread_id = conversation_id or new uuid`; `asyncio.Lock` per thread; invoke `graph.ainvoke({"question": q}, {"configurable": {"thread_id": thread_id}, "recursion_limit": 8})`; persist user+assistant messages (sources JSON, grounded, tokens, latency); map LangGraph/LLM failures to `CompanyAIError("upstream_unavailable", ..., 503)`.
 Router: Pydantic `question: str = Field(min_length=1, max_length=2000)`; rate limit check; response schema.
 
-- [ ] **Step 4: PASS**
+- [x] **Step 4: PASS**
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: chat API with cache, lock, citations"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: chat API with cache, lock, citations"`
 
 ---
 
@@ -681,11 +681,11 @@ Router: Pydantic `question: str = Field(min_length=1, max_length=2000)`; rate li
 **Interfaces:**
 - Produces: `run_evals(pipeline, cases) -> EvalReport` with `recall_at_5`, `citation_validity`, `faithfulness`, `refusal_correctness`, `passed: bool`; CLI `python -m app.evals.runner`.
 
-- [ ] **Step 1: Failing tests** — fake pipeline returns known hits; assert metrics computed exactly; assert `passed is False` when faithfulness < 0.8.
+- [x] **Step 1: Failing tests** — fake pipeline returns known hits; assert metrics computed exactly; assert `passed is False` when faithfulness < 0.8.
 
-- [ ] **Step 2: Verify FAIL**
+- [x] **Step 2: Verify FAIL**
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Golden cases: ≥20 in-corpus (question, expected_source_contains), ≥5 out-of-corpus. Runner prints JSON + table; exits 1 on threshold breach (`recall>=0.8`, `citation_validity>=0.9`, `faithfulness>=0.8`, `refusal==1.0`). LLM calls are only made when `--live`; default uses cached responses in `data/eval_cache.json`.
 Dockerfile: `python:3.13-slim`, `uv sync --frozen --no-dev`, non-root user, `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
@@ -693,9 +693,9 @@ Compose: mounts `./data`, env_file `.env`.
 Makefile targets: `install`, `dev`, `test`, `lint`, `typecheck`, `migrate`, `eval`, `up`.
 README: quickstart, env table, curl examples, endpoints, roadmap, eval thresholds.
 
-- [ ] **Step 4: PASS** — `uv run pytest -q && uv run ruff check . && uv run mypy app`
+- [x] **Step 4: PASS** — `uv run pytest -q && uv run ruff check . && uv run mypy app`
 
-- [ ] **Step 5: Commit** — `git add -A && git commit -m "feat: evals, docker, docs"`
+- [x] **Step 5: Commit** — `git add -A && git commit -m "feat: evals, docker, docs"`
 
 ---
 
