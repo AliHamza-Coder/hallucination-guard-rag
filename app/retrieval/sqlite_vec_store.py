@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import threading
+from collections.abc import Sequence
+from pathlib import Path
+
+import sqlite_vec
+
+from app.retrieval.base import SearchHit, VectorRow
+from app.retrieval.sqlite_common import (
+    connect,
+    delete_fts,
+    ensure_common_tables,
+    fts_search,
+    load_hits,
+    sync_fts,
+)
+
+
+class SqliteVecStore:
+    """Exact KNN through sqlite-vec, plus FTS5 keyword search."""
+
+    def __init__(self, db_path: str | Path, dim: int):
+        self.dim = dim
+        self._lock = threading.Lock()
+        self._conn = connect(db_path)
+        self._conn.enable_load_extension(True)
+        sqlite_vec.load(self._conn)
+        self._conn.enable_load_extension(False)
+        ensure_common_tables(self._conn)
+        self._conn.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
+            f"USING vec0(chunk_id TEXT PRIMARY KEY, embedding FLOAT[{dim}])"
+        )
+        self._conn.commit()
+
+    def sync_document(
+        self,
+        document_id: str,
+        desired_chunk_ids: Sequence[str],
+        additions: Sequence[VectorRow],
+    ) -> None:
+        with self._lock:
+            try:
+                desired = set(desired_chunk_ids)
+                old = {
+                    row[0]
+                    for row in self._conn.execute(
+                        "SELECT chunk_id FROM chunk_index_map WHERE document_id=?",
+                        (document_id,),
+                    )
+                }
+                for chunk_id in old - desired:
+                    self._conn.execute(
+                        "DELETE FROM chunks_vec WHERE chunk_id=?", (chunk_id,)
+                    )
+                for row in additions:
+                    self._conn.execute(
+                        "DELETE FROM chunks_vec WHERE chunk_id=?", (row.chunk_id,)
+                    )
+                    self._conn.execute(
+                        "INSERT INTO chunks_vec(chunk_id, embedding) VALUES (?, ?)",
+                        (row.chunk_id, sqlite_vec.serialize_float32(row.embedding)),
+                    )
+                sync_fts(
+                    self._conn,
+                    document_id,
+                    desired_chunk_ids,
+                    {row.chunk_id: row.content for row in additions},
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def delete_document(self, document_id: str) -> None:
+        with self._lock:
+            try:
+                chunk_ids = [
+                    row[0]
+                    for row in self._conn.execute(
+                        "SELECT chunk_id FROM chunk_index_map WHERE document_id=?",
+                        (document_id,),
+                    )
+                ]
+                for chunk_id in chunk_ids:
+                    self._conn.execute(
+                        "DELETE FROM chunks_vec WHERE chunk_id=?", (chunk_id,)
+                    )
+                delete_fts(self._conn, document_id)
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def search(self, vector: Sequence[float], k: int) -> list[SearchHit]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT chunk_id, distance FROM chunks_vec "
+                "WHERE embedding MATCH ? AND k = ?",
+                (sqlite_vec.serialize_float32(list(vector)), k),
+            ).fetchall()
+            ids = [row[0] for row in rows]
+            scores = {row[0]: 1.0 / (1.0 + float(row[1])) for row in rows}
+            hits = load_hits(self._conn, ids, scores)
+            self._conn.commit()
+            return hits
+
+    def keyword_search(self, query: str, k: int) -> list[SearchHit]:
+        with self._lock:
+            rows = fts_search(self._conn, query, k)
+            hits = load_hits(self._conn, [row[0] for row in rows], dict(rows))
+            self._conn.commit()
+            return hits
+
+    def stats(self) -> dict:
+        with self._lock:
+            return {
+                "backend": "sqlite-vec",
+                "vectors": self._conn.execute(
+                    "SELECT count(*) FROM chunks_vec"
+                ).fetchone()[0],
+                "keywords": self._conn.execute(
+                    "SELECT count(*) FROM chunks_fts"
+                ).fetchone()[0],
+            }

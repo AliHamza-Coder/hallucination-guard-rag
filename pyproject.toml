@@ -1,0 +1,53 @@
+[project]
+name = "company-ai"
+version = "0.1.0"
+description = "Single-tenant RAG service over company PDFs"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "python-multipart>=0.0.17",
+    "pypdf>=5.1",
+    "openai>=1.60",
+    "httpx>=0.28",
+    "structlog>=24.4",
+    "numpy>=2.1",
+    "sqlite-vec>=0.1.6",
+    "langgraph>=1.2",
+    "langgraph-checkpoint-sqlite>=2.0",
+    "aiosqlite>=0.20",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "fpdf2>=2.8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[project.scripts]
+company-ai-evals = "app.evals.runner:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]
+
+[tool.mypy]
+python_version = "3.13"
+ignore_missing_imports = true
+check_untyped_defs = true

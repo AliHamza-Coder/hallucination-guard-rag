@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+
+import httpx
+from openai import APIConnectionError, APITimeoutError, RateLimitError
+
+from app.agent.state import AgentState
+from app.llm.client import ChatLLM
+from app.services.rag_service import RagService
+
+PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
+ANSWER_PROMPT = (PROMPTS / "answer.md").read_text(encoding="utf-8")
+GROUND_PROMPT = (PROMPTS / "ground_check.md").read_text(encoding="utf-8")
+REFUSAL = "That is not in the knowledge base."
+
+_CITATION_RE = re.compile(r"\[(c\d+)\]")
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+_MIN_SUPPORT = 0.6
+
+
+def retryable(exc: BaseException) -> bool:
+    if isinstance(exc, (RateLimitError, APITimeoutError, APIConnectionError)):
+        return True
+    if isinstance(exc, httpx.TimeoutException):
+        return True
+    status = getattr(getattr(exc, "response", None), "status_code", 0)
+    return bool(status and status >= 500)
+
+
+def _tokens(text: str) -> set[str]:
+    return {token.lower() for token in _TOKEN_RE.findall(text)}
+
+
+def strip_unsupported(answer: str, contexts: dict[str, str]) -> tuple[str, bool]:
+    """Keep only sentences whose cited chunk lexically supports them.
+
+    Returns (cleaned_answer, fully_supported). fully_supported is True only when
+    every non-empty sentence survived.
+    """
+    kept: list[str] = []
+    dropped = 0
+    for sentence in _SENTENCE_RE.split(answer.strip()):
+        if not sentence.strip():
+            continue
+        refs = [ref for ref in _CITATION_RE.findall(sentence) if ref in contexts]
+        if not refs:
+            dropped += 1
+            continue
+        sentence_tokens = _tokens(_CITATION_RE.sub(" ", sentence))
+        if not sentence_tokens:
+            dropped += 1
+            continue
+        best = max(
+            len(sentence_tokens & _tokens(contexts[ref])) / len(sentence_tokens)
+            for ref in refs
+        )
+        if best >= _MIN_SUPPORT:
+            kept.append(sentence.strip())
+        else:
+            dropped += 1
+    cleaned = " ".join(kept).strip()
+    return cleaned, bool(kept) and dropped == 0
+
+
+def _context_block(contexts: dict[str, str]) -> str:
+    return "\n\n".join(f"[{label}] {text}" for label, text in contexts.items())
+
+
+def make_nodes(rag: RagService, llm: ChatLLM, judge_timeout: float = 2.0):
+    async def retrieve(state: AgentState) -> AgentState:
+        hits = await asyncio.to_thread(rag.retrieve, state["question"])
+        contexts = {f"c{i + 1}": hit.content for i, hit in enumerate(hits)}
+        citations = [
+            {
+                "citation_id": f"c{i + 1}",
+                "chunk_id": hit.chunk_id,
+                "document_id": hit.document_id,
+                "filename": hit.filename,
+                "snippet": hit.content[:300],
+            }
+            for i, hit in enumerate(hits)
+        ]
+        return {
+            "contexts": contexts,
+            "chunk_ids": [hit.chunk_id for hit in hits],
+            "citations": citations,
+        }
+
+    async def answer(state: AgentState) -> AgentState:
+        prompt = ANSWER_PROMPT.format(
+            context=_context_block(state["contexts"]), question=state["question"]
+        )
+        text = await asyncio.to_thread(llm.complete, prompt, state["question"])
+        return {"answer": text}
+
+    async def ground_check(state: AgentState) -> AgentState:
+        cleaned, fully_supported = strip_unsupported(
+            state.get("answer", ""), state.get("contexts", {})
+        )
+        if not cleaned:
+            return {"answer": REFUSAL, "grounded": False, "citations": []}
+
+        grounded = fully_supported
+        if not fully_supported:
+            judge_input = GROUND_PROMPT.format(
+                context=_context_block(state.get("contexts", {})),
+                answer=state.get("answer", ""),
+            )
+            try:
+                verdict = await asyncio.wait_for(
+                    asyncio.to_thread(llm.complete, judge_input, "Verify support."),
+                    timeout=judge_timeout,
+                )
+                lowered = verdict.lower()
+                grounded = "supported" in lowered and "unsupported" not in lowered
+            except Exception:  # noqa: BLE001 - judge failure must never 5xx
+                grounded = False
+
+        return {
+            "answer": cleaned,
+            "grounded": grounded,
+            "citations": state.get("citations", []) if grounded else [],
+        }
+
+    async def no_answer(_: AgentState) -> AgentState:
+        return {"answer": REFUSAL, "grounded": False, "citations": []}
+
+    return {
+        "retrieve": retrieve,
+        "answer": answer,
+        "ground_check": ground_check,
+        "no_answer": no_answer,
+    }
