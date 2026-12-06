@@ -133,6 +133,23 @@ faithfulness ≥ 0.80, refusal correctness = 1.00.
 `{"question": "...", "response": {...}}` entries. Build it from live answers so
 offline runs are reproducible.
 
+### Live hallucination check (real Groq)
+
+```bash
+make hallucination-check        # 12 answerable + 10 unanswerable questions
+make hallucination-check-real   # same suite with real OpenAI embeddings
+```
+
+This runs the real `openai/gpt-oss-120b` answer path and grounding gate. It
+passes only when every out-of-corpus question is refused with zero citations and
+every answerable question is grounded with a valid citation, i.e. hallucination
+rate **0**. The report lands at `data/hallucination_report.json`.
+
+Without `OPENAI_API_KEY` the default command uses a deterministic hashing
+embedder as a test double; retrieval still uses FTS5 BM25 + RRF + MMR, but dense
+similarity is not the production model. Use `hallucination-check-real` once the
+OpenAI key is present.
+
 ## Ops
 
 ```bash

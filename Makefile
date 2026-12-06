@@ -25,6 +25,12 @@ eval:
 eval-live:
 	uv run python -m app.evals.runner --live --json
 
+hallucination-check:
+	uv run python scripts/live_hallucination_check.py --in-limit 12 --out-limit 10
+
+hallucination-check-real:
+	uv run python scripts/live_hallucination_check.py --real-embeddings --in-limit 12 --out-limit 10
+
 up:
 	docker compose up --build -d
 

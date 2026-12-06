@@ -16,10 +16,31 @@ ANSWER_PROMPT = (PROMPTS / "answer.md").read_text(encoding="utf-8")
 GROUND_PROMPT = (PROMPTS / "ground_check.md").read_text(encoding="utf-8")
 REFUSAL = "That is not in the knowledge base."
 
-_CITATION_RE = re.compile(r"\[(c\d+)\]")
+_CITATION_GROUP_RE = re.compile(r"\[([^\]]*c\d+[^\]]*)\]")
+_CITATION_ID_RE = re.compile(r"c\d+")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+_TRAILING_CITATION_RE = re.compile(r"([.!?])\s*((?:\[[^\]]*c\d+[^\]]*\]\s*)+)")
+_BRACKET_VARIANTS_RE = re.compile(
+    r"[【［〔「『（(｛{]\s*(c\d+(?:\s*[,，]\s*c\d+)*)\s*[】］〕」』）)｝}]"
+)
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 _MIN_SUPPORT = 0.6
+
+
+def normalize_citations(answer: str) -> str:
+    """Normalize citation spelling and placement before grounding.
+
+    Models emit "Refunds take 30 days. [c1]", fullwidth "【c1】", and grouped
+    "[c1, c2]" citations. Without normalization, the sentence splitter sees the
+    citation as a separate, content-free sentence and drops the real claim.
+    """
+    text = _BRACKET_VARIANTS_RE.sub(r"[\1]", answer)
+
+    def _swap(match: re.Match[str]) -> str:
+        punctuation, citations = match.group(1), match.group(2).strip()
+        return f" {citations}{punctuation}"
+
+    return _TRAILING_CITATION_RE.sub(_swap, text)
 
 
 def retryable(exc: BaseException) -> bool:
@@ -43,14 +64,19 @@ def strip_unsupported(answer: str, contexts: dict[str, str]) -> tuple[str, bool]
     """
     kept: list[str] = []
     dropped = 0
-    for sentence in _SENTENCE_RE.split(answer.strip()):
+    for sentence in _SENTENCE_RE.split(normalize_citations(answer.strip())):
         if not sentence.strip():
             continue
-        refs = [ref for ref in _CITATION_RE.findall(sentence) if ref in contexts]
+        refs = [
+            citation_id
+            for group in _CITATION_GROUP_RE.findall(sentence)
+            for citation_id in _CITATION_ID_RE.findall(group)
+            if citation_id in contexts
+        ]
         if not refs:
             dropped += 1
             continue
-        sentence_tokens = _tokens(_CITATION_RE.sub(" ", sentence))
+        sentence_tokens = _tokens(_CITATION_GROUP_RE.sub(" ", sentence))
         if not sentence_tokens:
             dropped += 1
             continue

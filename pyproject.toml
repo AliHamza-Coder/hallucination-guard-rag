@@ -47,6 +47,9 @@ target-version = "py313"
 select = ["E", "F", "I", "UP", "B"]
 ignore = ["B008"]
 
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402"]
+
 [tool.mypy]
 python_version = "3.13"
 ignore_missing_imports = true
