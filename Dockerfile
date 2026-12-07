@@ -15,6 +15,12 @@ RUN uv sync --frozen --no-dev
 COPY app ./app
 COPY docker-entrypoint.sh ./
 
+# Bake the free local embedding model into the image so a container needs no
+# Hugging Face download at runtime. Compose pins EMBEDDING_CACHE_DIR here.
+ENV EMBEDDING_CACHE_DIR=/app/models
+RUN uv run --no-sync python -c "from fastembed import TextEmbedding; \
+    TextEmbedding(model_name='BAAI/bge-small-en-v1.5', cache_dir='/app/models').embed(['warmup'])"
+
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/data \
     && chmod +x /app/docker-entrypoint.sh \

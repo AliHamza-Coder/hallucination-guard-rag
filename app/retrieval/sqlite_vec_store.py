@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Sequence
 from pathlib import Path
 
 import sqlite_vec
 
+from app.core.errors import CompanyAIError
 from app.retrieval.base import SearchHit, VectorRow
 from app.retrieval.sqlite_common import (
     connect,
@@ -28,10 +30,34 @@ class SqliteVecStore:
         sqlite_vec.load(self._conn)
         self._conn.enable_load_extension(False)
         ensure_common_tables(self._conn)
+        self._guard_existing_dim(dim)
         self._conn.execute(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
             f"USING vec0(chunk_id TEXT PRIMARY KEY, embedding FLOAT[{dim}])"
         )
+        self._conn.commit()
+
+    def _guard_existing_dim(self, dim: int) -> None:
+        """Recreate an empty index on a dimension change; refuse to mix dims."""
+        row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='chunks_vec'"
+        ).fetchone()
+        if not row or not row[0]:
+            return
+        match = re.search(r"FLOAT\[(\d+)\]", row[0])
+        if not match or int(match.group(1)) == dim:
+            return
+        stored = self._conn.execute("SELECT count(*) FROM chunks_vec").fetchone()[0]
+        if stored:
+            raise CompanyAIError(
+                "embedding_dim_mismatch",
+                (
+                    f"The vector index stores {match.group(1)}-dim vectors but "
+                    f"EMBEDDING_DIM={dim}; delete data/app.db or re-index the corpus"
+                ),
+                500,
+            )
+        self._conn.execute("DROP TABLE chunks_vec")
         self._conn.commit()
 
     def sync_document(

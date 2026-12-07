@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     groq_api_key: str = Field(min_length=1)
-    openai_api_key: str = Field(min_length=1)
+    openai_api_key: str = ""
     app_api_key: str = Field(min_length=1)
 
     groq_base_url: str = "https://api.groq.com/openai/v1"
@@ -26,8 +26,11 @@ class Settings(BaseSettings):
     groq_reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "low"
     max_completion_tokens: int = 1024
 
-    embedding_model: str = "text-embedding-3-small"
-    embedding_dim: int = 1536
+    # local = fastembed on CPU (free, no provider key); openai = hosted embeddings
+    embedding_backend: Literal["local", "openai"] = "local"
+    embedding_model: str = ""
+    embedding_dim: int = 0
+    embedding_cache_dir: Path = Path("data/models")
 
     database_url: str = "sqlite:///./data/app.db"
     checkpoint_db: str = "data/checkpoints.db"
@@ -73,6 +76,25 @@ class Settings(BaseSettings):
                 f"Unsupported file types: {', '.join(unknown)}. "
                 f"Supported: {', '.join(SUPPORTED_FILE_TYPES)}"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_embeddings(self) -> Settings:
+        if self.embedding_backend == "openai" and not self.openai_api_key:
+            raise ValueError(
+                "OPENAI_API_KEY is required when EMBEDDING_BACKEND=openai; "
+                "use EMBEDDING_BACKEND=local for a free local model"
+            )
+        if not self.embedding_model:
+            self.embedding_model = (
+                "text-embedding-3-small"
+                if self.embedding_backend == "openai"
+                else "BAAI/bge-small-en-v1.5"
+            )
+        if not self.embedding_dim:
+            self.embedding_dim = 1536 if self.embedding_backend == "openai" else 384
+        if self.embedding_dim <= 0:
+            raise ValueError("EMBEDDING_DIM must be positive")
         return self
 
     @property

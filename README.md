@@ -66,7 +66,7 @@ across a 22-case live Groq run (see [Evaluation](#evaluation)).
 │                                   │                                    │
 │                     in-process worker (SQLite queue, 1 s poll)         │
 │                                   │                                    │
-│      pypdf / python-docx / UTF-8 ──► chunks ──► OpenAI embeddings      │
+│      pypdf / python-docx / UTF-8 ──► chunks ──► local fastembed        │
 │                                   │                                    │
 │                    sqlite-vec KNN  +  FTS5 BM25  +  RRF  +  MMR        │
 │                                                                        │
@@ -136,7 +136,8 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 | Numerics | NumPy | 2.5.5 | Vector serialization, cosine similarity, MMR math |
 | Agent orchestration | LangGraph | 1.2.25 | Async state graph, retry/timeout policies |
 | Graph persistence | langgraph-checkpoint-sqlite | 3.1.3 | `AsyncSqliteSaver`, one thread per conversation |
-| LLM client | OpenAI Python SDK | 3.65.0 | Groq via OpenAI-compatible base URL; OpenAI embeddings |
+| LLM client | OpenAI Python SDK | 3.65.0 | Groq via OpenAI-compatible base URL |
+| Embeddings | fastembed | 0.9.1 | Local ONNX embeddings on CPU (`bge-small-en-v1.5`, 384 dims) |
 | HTTP client | httpx | 0.29.0 | Transport dependency and retry classification |
 | PDF parsing | pypdf | 7.2.0 | Page text extraction |
 | DOCX parsing | python-docx | 1.2.0 | Paragraphs, heading styles, tables |
@@ -162,11 +163,14 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 | Service | Model | Purpose |
 |---|---|---|
 | Groq | `openai/gpt-oss-120b` (default), `openai/gpt-oss-20b` | Answer generation and grounding judge |
-| OpenAI | `text-embedding-3-small`, 1536 dims | Dense embeddings for ingestion and queries |
+| Local CPU | `BAAI/bge-small-en-v1.5`, 384 dims | Dense embeddings for ingestion and queries |
+| OpenAI (optional) | `text-embedding-3-small`, 1536 dims | Hosted alternative when `EMBEDDING_BACKEND=openai` |
 
-> **Why two providers:** Groq exposes no embedding endpoint. Groq handles chat
-> (fast, cheap); OpenAI handles embeddings only. Keep this in mind when rotating
-> keys — both are required.
+> **Why local embeddings:** Groq exposes no embedding endpoint. Instead of
+> requiring a second paid provider, the default backend runs a small ONNX model
+> on the same CPU. The model (~65 MB) downloads once into `EMBEDDING_CACHE_DIR`
+> and then works offline. Set `EMBEDDING_BACKEND=openai` and add an
+> `OPENAI_API_KEY` only if you want hosted embeddings.
 
 ---
 
@@ -291,8 +295,9 @@ declares compatible lower bounds; the lockfile is the reproducible source.
 
 ### Security
 
-- **Environment-only secrets.** `GROQ_API_KEY`, `OPENAI_API_KEY`, and
-  `APP_API_KEY` have no defaults; startup fails if they are missing.
+- **Environment-only secrets.** `GROQ_API_KEY` and `APP_API_KEY` have no
+  defaults; startup fails if they are missing. `OPENAI_API_KEY` is required only
+  when `EMBEDDING_BACKEND=openai`.
 - **Constant-time API key comparison.** `secrets.compare_digest` on `X-API-Key`
   and on the login form.
 - **Signed browser sessions.** `POST /ui/login` verifies `APP_API_KEY` and sets
@@ -409,7 +414,7 @@ without improving results.
 **The decisive point:** this app already needs SQLite for documents, chunks,
 jobs, conversations, and messages. Keeping vectors in the same transactional
 store means one backup, one consistency model, and no index/DB drift. At
-`text-embedding-3-small` (1536 dims), an exact scan over a typical internal
+`bge-small-en-v1.5` (384 dims), an exact scan over a typical internal
 corpus is milliseconds, so approximate search buys nothing yet.
 
 **When FAISS (or an ANN index) becomes the right call:** the corpus grows past
@@ -427,11 +432,15 @@ Requirements: Python 3.13+, [uv](https://docs.astral.sh/uv/). Docker is optional
 and only needed for deployment.
 
 ```bash
-cp .env.example .env          # fill in the three required keys
-make install                  # uv sync
+cp .env.example .env          # fill in GROQ_API_KEY and APP_API_KEY
+make install                  # uv sync (installs fastembed/ONNX)
 make migrate                  # alembic upgrade head
 make dev                      # http://127.0.0.1:8000/docs and /ui
 ```
+
+No OpenAI key is needed: the default backend embeds locally on CPU. The first
+upload downloads `BAAI/bge-small-en-v1.5` (~65 MB) into `data/models/`, then the
+model works offline.
 
 Open `http://127.0.0.1:8000/ui` and sign in with `APP_API_KEY`, or use the API:
 
@@ -464,27 +473,29 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 
 ## Configuration
 
-All values come from the environment or `.env`. Secrets have **no defaults**;
-the app refuses to boot if any is missing.
+All values come from the environment or `.env`. The two required secrets have
+**no defaults**; the app refuses to boot without them.
 
 ### Required
 
 | Variable | Purpose |
 |---|---|
 | `GROQ_API_KEY` | Chat and grounding judge |
-| `OPENAI_API_KEY` | Embeddings only |
 | `APP_API_KEY` | Sent as `X-API-Key`, and used to sign the UI session cookie |
 
 ### Optional
 
 | Variable | Default | Notes |
 |---|---|---|
+| `OPENAI_API_KEY` | empty | Only required when `EMBEDDING_BACKEND=openai` |
 | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | OpenAI-compatible endpoint |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | `openai/gpt-oss-20b` is cheaper/faster |
 | `GROQ_REASONING_EFFORT` | `low` | `none`, `minimal`, `low`, `medium`, `high` |
 | `MAX_COMPLETION_TOKENS` | `1024` | Answer budget |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | Changing it requires a re-index |
-| `EMBEDDING_DIM` | `1536` | Must match the model |
+| `EMBEDDING_BACKEND` | `local` | `local` (free, CPU) or `openai` |
+| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Changing it requires a re-index |
+| `EMBEDDING_DIM` | `384` | Must match the model; openai default is 1536 |
+| `EMBEDDING_CACHE_DIR` | `data/models` | Where the local ONNX model is cached |
 | `DATABASE_URL` | `sqlite:///./data/app.db` | SQLite only |
 | `CHECKPOINT_DB` | `data/checkpoints.db` | LangGraph checkpoints |
 | `UPLOADS_DIR` | `data/uploads` | Original documents (`{sha256}.{ext}`) |
@@ -665,7 +676,7 @@ A refusal is HTTP 200 with an empty citation list:
 | `jobs` | Ingestion queue | `document_id`, `status`, `attempts`, `error`, timestamps |
 | `conversations` | Chat threads | `id`, `title`, `created_at`, `updated_at` |
 | `messages` | Turn history | `conversation_id`, `role`, `content`, `sources_json`, `grounded`, `latency_ms`, `created_at` |
-| `chunks_vec` | sqlite-vec virtual table | `chunk_id`, `embedding FLOAT[1536]` |
+| `chunks_vec` | sqlite-vec virtual table | `chunk_id`, `embedding FLOAT[384]` |
 | `chunks_fts` | FTS5 virtual table | `chunk_id`, `content` (unicode61 tokenizer) |
 | `chunk_index_map` | Chunk → document mapping for index maintenance | `chunk_id`, `document_id` |
 | `alembic_version` | Schema version | `version_num` |
@@ -712,7 +723,7 @@ entries; build it from live answers so offline runs are reproducible.
 
 ```bash
 make hallucination-check        # 12 answerable + 10 unanswerable questions
-make hallucination-check-real   # same suite with real OpenAI embeddings
+make hallucination-check-real   # same suite with the configured embedder (local)
 ```
 
 This runs the real `openai/gpt-oss-120b` answer path, citation gate, and refusal
@@ -732,10 +743,11 @@ Latest run:
 | Hallucination rate | **0.0** |
 | Report | `data/hallucination_report.json` |
 
-The default command uses a deterministic hashing embedder as a test double when
-no OpenAI key is present. Retrieval still exercises FTS5 BM25 + RRF + MMR, but
-dense similarity is not the production model; run `hallucination-check-real`
-with `OPENAI_API_KEY` set for the full path.
+The default command uses a deterministic hashing embedder as a test double so the
+suite runs without downloading a model. Retrieval still exercises FTS5 BM25 + RRF
++ MMR, but dense similarity is not the production model; run
+`hallucination-check-real` to embed with the configured backend (local fastembed
+by default, or OpenAI when `EMBEDDING_BACKEND=openai`).
 
 > **Interpretation:** 0/22 is measured evidence on a controlled suite, not a
 > mathematical guarantee for every future question. The design bias is to
@@ -811,7 +823,7 @@ app/
 │   └── worker.py           # SQLite job queue consumer
 ├── llm/
 │   ├── client.py           # Groq chat via OpenAI SDK
-│   └── embeddings.py       # batched embeddings with retries
+│   └── embeddings.py       # local fastembed + optional OpenAI backends
 ├── retrieval/
 │   ├── base.py             # VectorStore protocol, SearchHit
 │   ├── fusion.py           # RRF + MMR

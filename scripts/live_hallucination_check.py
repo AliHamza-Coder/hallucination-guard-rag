@@ -31,7 +31,7 @@ from app.core.config import Settings
 from app.db.models import Chunk, Document
 from app.ingestion.chunker import chunk_text
 from app.llm.client import ChatLLM
-from app.llm.embeddings import Embedder
+from app.llm.embeddings import build_embedder
 from app.main import create_app
 from app.retrieval.base import VectorRow
 
@@ -280,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--real-embeddings",
         action="store_true",
-        help="Use OpenAI embeddings from .env instead of the offline test double.",
+        help="Use the configured embedding backend (local fastembed by default).",
     )
     parser.add_argument("--out", default="data/hallucination_report.json")
     args = parser.parse_args(argv)
@@ -308,15 +308,14 @@ def main(argv: list[str] | None = None) -> int:
             settings = Settings(**common)
         except Exception as exc:  # noqa: BLE001
             print(
-                f"Cannot use real embeddings: {exc}. Add OPENAI_API_KEY to .env.",
+                f"Cannot use real embeddings: {exc}. Check the embedding settings in .env.",
                 file=sys.stderr,
             )
             return 2
-        embedder = Embedder(settings)
+        embedder = build_embedder(settings)
     else:
         settings = Settings(
             **common,
-            openai_api_key="unused-local-test-double",
             embedding_model="local-hashing-test-double",
             embedding_dim=256,
         )

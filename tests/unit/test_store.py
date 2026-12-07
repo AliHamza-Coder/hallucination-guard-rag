@@ -75,3 +75,31 @@ def test_store_roundtrip(tmp_path, store_cls_name):
 
     store.delete_document(doc_id)
     assert store.stats()["keywords"] == 0
+
+
+def test_store_recreates_an_empty_index_with_a_new_dim(tmp_path):
+    from app.retrieval.sqlite_vec_store import SqliteVecStore
+
+    SqliteVecStore(tmp_path / "v.db", 3)
+    store = SqliteVecStore(tmp_path / "v.db", 4)
+
+    assert store.dim == 4
+    assert store.stats()["vectors"] == 0
+
+
+def test_store_refuses_to_mix_vector_dimensions(tmp_path):
+    from app.core.errors import CompanyAIError
+    from app.retrieval.base import VectorRow
+    from app.retrieval.sqlite_vec_store import SqliteVecStore
+
+    store = SqliteVecStore(tmp_path / "v.db", 3)
+    store.sync_document(
+        "doc-1",
+        ["chunk-1"],
+        [VectorRow("chunk-1", "refund policy", [1.0, 0.0, 0.0])],
+    )
+
+    with pytest.raises(CompanyAIError) as exc:
+        SqliteVecStore(tmp_path / "v.db", 4)
+
+    assert exc.value.code == "embedding_dim_mismatch"
