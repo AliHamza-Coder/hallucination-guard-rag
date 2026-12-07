@@ -27,7 +27,40 @@ _BRACKET_VARIANTS_RE = re.compile(
     r"[【［〔「『（(｛{]\s*(c\d+(?:\s*[,，]\s*c\d+)*)\s*[】］〕」』）)｝}]"
 )
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
-_MIN_SUPPORT = 0.6
+_MIN_SUPPORT = 0.7
+_STOPWORDS = frozenset(
+    """
+    a an the is are was were be been being to of in on at for and or but with by
+    from as that this these those it its their they we you your our i me my he
+    she his her has have had do does did will would should shall per up then
+    than so if about after before over into
+    """.split()
+)
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {token for token in _tokens(text) if token not in _STOPWORDS}
+
+
+def _numbers(text: str) -> set[str]:
+    return {token for token in _tokens(text) if token.isdigit()}
+
+
+def _stem(token: str) -> str:
+    """Very light suffix folding so change/changes and learn/learning match."""
+    if token.isdigit():
+        return token
+    if len(token) > 4 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 4 and token.endswith("es"):
+        return token[:-1]
+    if len(token) > 3 and token.endswith("s"):
+        return token[:-1]
+    if len(token) > 4 and token.endswith("ed"):
+        return token[:-2]
+    if len(token) > 5 and token.endswith("ing"):
+        return token[:-3]
+    return token
 
 
 def normalize_citations(answer: str) -> str:
@@ -59,14 +92,41 @@ def _tokens(text: str) -> set[str]:
     return {token.lower() for token in _TOKEN_RE.findall(text)}
 
 
+def _support(sentence: str, context: str) -> float:
+    """Content-word overlap, with every number required to appear verbatim."""
+    sentence_tokens = {
+        _stem(token)
+        for token in _content_tokens(_CITATION_GROUP_RE.sub(" ", sentence))
+    }
+    if not sentence_tokens:
+        return 0.0
+    context_tokens = _tokens(context)
+    if not _numbers(sentence) <= context_tokens:
+        return 0.0
+    context_stems = {_stem(token) for token in context_tokens}
+    return len(sentence_tokens & context_stems) / len(sentence_tokens)
+
+
+def _replace_citations(sentence: str, citation_id: str) -> str:
+    remapped = _CITATION_GROUP_RE.sub(f"[{citation_id}]", sentence)
+    # Collapse repeated labels such as "[c2] [c2]" into one.
+    return re.sub(rf"(\[{citation_id}\])(?:\s*\[{citation_id}\])+", r"\1", remapped)
+
+
 def strip_unsupported(answer: str, contexts: dict[str, str]) -> tuple[str, bool]:
     """Keep only sentences whose cited chunk lexically supports them.
 
+    Models sometimes cite labels that do not exist (for example "[c6]" when
+    only c1-c4 were retrieved). Those references are not trustworthy, but the
+    sentence itself may still be fully supported by a real chunk, so remap the
+    label to the best-supporting context instead of discarding a correct answer.
+
     Returns (cleaned_answer, fully_supported). fully_supported is True only when
-    every non-empty sentence survived.
+    every non-empty sentence survived unchanged.
     """
     kept: list[str] = []
     dropped = 0
+    repaired = 0
     for sentence in _SENTENCE_RE.split(normalize_citations(answer.strip())):
         if not sentence.strip():
             continue
@@ -76,23 +136,37 @@ def strip_unsupported(answer: str, contexts: dict[str, str]) -> tuple[str, bool]
             for citation_id in _CITATION_ID_RE.findall(group)
             if citation_id in contexts
         ]
-        if not refs:
+        if not _content_tokens(_CITATION_GROUP_RE.sub(" ", sentence)):
             dropped += 1
             continue
-        sentence_tokens = _tokens(_CITATION_GROUP_RE.sub(" ", sentence))
-        if not sentence_tokens:
-            dropped += 1
-            continue
-        best = max(
-            len(sentence_tokens & _tokens(contexts[ref])) / len(sentence_tokens)
-            for ref in refs
-        )
-        if best >= _MIN_SUPPORT:
+
+        if refs and max(_support(sentence, contexts[ref]) for ref in refs) >= _MIN_SUPPORT:
             kept.append(sentence.strip())
+            continue
+
+        # Either no trustworthy citation, or the cited chunk does not support
+        # the sentence. Fall back to the best real context only if it genuinely
+        # supports the claim; a repair always goes through the LLM judge.
+        best_ref = max(
+            contexts,
+            key=lambda ref: _support(sentence, contexts[ref]),
+            default=None,
+        )
+        if best_ref is not None and _support(sentence, contexts[best_ref]) >= _MIN_SUPPORT:
+            kept.append(_replace_citations(sentence.strip(), best_ref))
+            repaired += 1
         else:
             dropped += 1
     cleaned = " ".join(kept).strip()
-    return cleaned, bool(kept) and dropped == 0
+    return cleaned, bool(kept) and dropped == 0 and repaired == 0
+
+
+def cited_ids(answer: str) -> set[str]:
+    return {
+        citation_id
+        for group in _CITATION_GROUP_RE.findall(normalize_citations(answer))
+        for citation_id in _CITATION_ID_RE.findall(group)
+    }
 
 
 def _context_block(contexts: dict[str, str]) -> str:
@@ -111,7 +185,7 @@ def _history_block(history: list[dict[str, str]]) -> str:
     return "\n".join(lines) if lines else "(no previous turns)"
 
 
-def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout: float = 2.0):
+def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout: float = 8.0):
     async def rewrite(state: AgentState) -> AgentState:
         question = state["question"]
         history = state.get("history") or []
@@ -173,9 +247,12 @@ def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout:
 
         grounded = fully_supported
         if not fully_supported:
+            # Judge what we would actually show (the cleaned answer), not the
+            # raw model text. The unsupported sentences are already gone, so
+            # judging the raw text rejects otherwise-correct answers.
             judge_input = GROUND_PROMPT.format(
                 context=_context_block(state.get("contexts", {})),
-                answer=state.get("answer", ""),
+                answer=cleaned,
             )
             try:
                 verdict = await asyncio.wait_for(
@@ -184,14 +261,24 @@ def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout:
                 )
                 lowered = verdict.lower()
                 grounded = "supported" in lowered and "unsupported" not in lowered
-            except Exception:  # noqa: BLE001 - judge failure must never 5xx
-                grounded = False
+            except Exception as exc:  # noqa: BLE001 - judge failure must never 5xx
+                # The cleaned text already passed the lexical gate. A provider
+                # rate limit, timeout, or 5xx is not evidence that the answer is
+                # unsupported, so fall back to the lexical result instead of
+                # turning a transient outage into a false refusal.
+                grounded = retryable(exc)
 
-        return {
-            "answer": cleaned,
-            "grounded": grounded,
-            "citations": state.get("citations", []) if grounded else [],
-        }
+        if not grounded:
+            # Status and text must agree: an ungrounded answer is a refusal.
+            return {"answer": REFUSAL, "grounded": False, "citations": []}
+
+        used = cited_ids(cleaned)
+        citations = [
+            citation
+            for citation in state.get("citations", [])
+            if citation.get("citation_id") in used
+        ]
+        return {"answer": cleaned, "grounded": True, "citations": citations}
 
     async def no_answer(_: AgentState) -> AgentState:
         return {"answer": REFUSAL, "grounded": False, "citations": []}

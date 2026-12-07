@@ -75,3 +75,125 @@ def test_unicode_spaces_do_not_break_support_check():
     )
     assert grounded is True
     assert "17:00" in out.replace("\u202f", " ")
+
+
+def test_invalid_citation_is_remapped_to_the_best_supporting_context():
+    answer = "The annual learning budget is €1,500 per employee [c6]."
+    contexts = {
+        "c1": "Shipping is free for all orders.",
+        "c2": (
+            "Each employee has an annual learning budget of €1,500 and up to "
+            "three learning days."
+        ),
+    }
+
+    out, fully_supported = strip_unsupported(answer, contexts)
+
+    assert out == "The annual learning budget is €1,500 per employee [c2]."
+    # A repaired citation must still be verified by the LLM judge.
+    assert fully_supported is False
+
+
+def test_valid_but_wrong_citation_is_remapped_when_another_chunk_supports_it():
+    answer = "Your salary change appears in the March payroll [c4]."
+    contexts = {
+        "c1": "Salary changes are reflected in the March payroll.",
+        "c4": "The Berlin hotel limit is €180 per night.",
+    }
+
+    out, fully_supported = strip_unsupported(answer, contexts)
+
+    assert out == "Your salary change appears in the March payroll [c1]."
+    assert fully_supported is False
+
+
+def test_invalid_citation_is_not_remapped_without_support():
+    out, grounded = strip_unsupported(
+        "The CEO earns €9,000,000 [c6].",
+        {"c1": "Refunds are processed within 30 days."},
+    )
+
+    assert out == ""
+    assert grounded is False
+
+
+def test_numeric_claim_is_not_grounded_by_filler_overlap():
+    # Deliberately contains many shared filler words but the key number is wrong.
+    out, grounded = strip_unsupported(
+        "The annual learning budget is €9,000,000 per employee [c6].",
+        {"c1": "Each employee has an annual learning budget of €1,500 per year."},
+    )
+
+    assert out == ""
+    assert grounded is False
+
+
+class _JudgeLLM:
+    def __init__(self, verdict: str) -> None:
+        self.verdict = verdict
+
+    def complete(self, system: str, user: str, max_tokens: int | None = None) -> str:
+        return self.verdict
+
+
+async def test_ground_check_refuses_when_the_judge_rejects(settings):
+    from app.agent.nodes import REFUSAL, make_nodes
+
+    nodes = make_nodes(None, _JudgeLLM("UNSUPPORTED"), settings)
+    out = await nodes["ground_check"](
+        {
+            "answer": "Refunds take 30 days [c1]. The CEO earns millions [c1].",
+            "contexts": {"c1": "Refunds are processed within 30 days."},
+            "citations": [{"citation_id": "c1", "chunk_id": "x"}],
+        }
+    )
+
+    assert out["grounded"] is False
+    assert out["answer"] == REFUSAL
+    assert out["citations"] == []
+
+
+async def test_ground_check_returns_only_cited_sources(settings):
+    from app.agent.nodes import make_nodes
+
+    nodes = make_nodes(None, _JudgeLLM("SUPPORTED"), settings)
+    out = await nodes["ground_check"](
+        {
+            "answer": "Refunds take 30 days [c1].",
+            "contexts": {
+                "c1": "Refunds are processed within 30 days.",
+                "c2": "Shipping is free for all orders.",
+            },
+            "citations": [
+                {"citation_id": "c1", "chunk_id": "x"},
+                {"citation_id": "c2", "chunk_id": "y"},
+            ],
+        }
+    )
+
+    assert out["grounded"] is True
+    assert [c["citation_id"] for c in out["citations"]] == ["c1"]
+
+
+class _TimeoutLLM:
+    def complete(self, system: str, user: str, max_tokens: int | None = None) -> str:
+        import httpx
+
+        raise httpx.TimeoutException("judge timed out")
+
+
+async def test_ground_check_falls_back_to_lexical_on_provider_timeout(settings):
+    from app.agent.nodes import make_nodes
+
+    nodes = make_nodes(None, _TimeoutLLM(), settings)
+    out = await nodes["ground_check"](
+        {
+            "answer": "Refunds take 30 days [c1]. The CEO earns millions [c1].",
+            "contexts": {"c1": "Refunds are processed within 30 days."},
+            "citations": [{"citation_id": "c1", "chunk_id": "x"}],
+        }
+    )
+
+    assert out["grounded"] is True
+    assert out["answer"] == "Refunds take 30 days [c1]."
+    assert [c["citation_id"] for c in out["citations"]] == ["c1"]

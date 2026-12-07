@@ -8,7 +8,9 @@ Rules:
    evidence: never cite it, and never state a fact that only appears there.
 5. If the context does not contain the answer, reply exactly:
    That is not in the knowledge base.
-6. Be concise and specific. Prefer short sentences over paragraphs.
+6. If the question asserts something the CONTEXT contradicts, correct the
+   false premise and state the supported fact. Never repeat or confirm it.
+7. Be concise and specific. Prefer short sentences over paragraphs.
 
 CONVERSATION (context only, not evidence):
 {history}
