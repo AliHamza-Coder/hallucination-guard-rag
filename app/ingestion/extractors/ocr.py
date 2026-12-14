@@ -13,7 +13,7 @@ _INSTALL_HINT = (
 def ocr_pdf(path: Path, dpi: int = 200) -> tuple[str, int]:
     """Render each PDF page locally and OCR it. No page image leaves the host."""
     try:
-        import fitz  # PyMuPDF
+        import pymupdf
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise CompanyAIError("ocr_unavailable", _INSTALL_HINT, 422) from exc
 
@@ -24,7 +24,7 @@ def ocr_pdf(path: Path, dpi: int = 200) -> tuple[str, int]:
         raise CompanyAIError("ocr_unavailable", _INSTALL_HINT, 422) from exc
 
     try:
-        document = fitz.open(str(path))
+        document = pymupdf.open(str(path))
     except Exception as exc:  # noqa: BLE001
         raise CompanyAIError("extraction_failed", "Could not open PDF for OCR", 422) from exc
 

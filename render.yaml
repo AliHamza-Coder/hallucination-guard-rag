@@ -16,6 +16,10 @@ services:
         sync: false
       - key: UI_COOKIE_SECURE
         value: "true"
+      # The Dockerfile binds 8000; tell Render to forward to that port instead
+      # of its default 10000.
+      - key: PORT
+        value: "8000"
       - key: DATABASE_URL
         value: sqlite:////app/data/app.db
       - key: CHECKPOINT_DB
