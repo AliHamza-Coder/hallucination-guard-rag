@@ -493,6 +493,13 @@ textarea {
   animation-delay: 0.3s;
 }
 
+.stage {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
 @keyframes blink {
   0%,
   80%,

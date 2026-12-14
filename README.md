@@ -8,6 +8,10 @@
 
 > **Measured, not promised:** on a controlled 26-case evaluation, **0 answers were unsupported by the corpus**, 19/20 answerable questions were correct, and 5/5 out-of-corpus questions were refused. See [What 0% means](#what-0-means) before treating that as a universal guarantee.
 
+![Grounded answer in the web UI](docs/assets/ui-grounded-answer.png)
+
+*A real local run: the answer is displayed only after the grounding gate passes, with a citation card and a **Grounded** badge.*
+
 ---
 
 ## Why this exists
@@ -50,9 +54,9 @@ The one remaining miss is a “Why is the Berlin hotel limit €500?” presuppo
 ### Automated suite
 
 ```bash
-make test        # 128 tests, no network
+make test        # 153 tests, no network
 make lint        # Ruff clean
-make typecheck   # mypy clean across 63 source files
+make typecheck   # mypy clean across 66 source files
 ```
 
 The same frozen lockfile is tested under Python 3.13 in CI.
@@ -70,7 +74,7 @@ flowchart LR
     M --> I[(sqlite-vec KNN + FTS5 BM25)]
 
     A[Question] --> R[Rewrite follow-up if referential]
-    R --> H[Hybrid retrieval: RRF + MMR]
+    R --> H[Hybrid retrieval: RRF + optional rerank + MMR]
     I --> H
     H --> G[Answer with sentence citations]
     G --> C{Grounding gate}
@@ -85,10 +89,11 @@ flowchart LR
 3. The cache key is `(question_hash, corpus_version, history_hash)`; a hit returns immediately and still persists the turn.
 4. A per-conversation `asyncio.Lock` serialises turns on the same thread.
 5. `rewrite` turns a referential follow-up into a standalone query; otherwise it is a pass-through.
-6. `retrieve` embeds the query, runs vector KNN and FTS5 BM25 as independent ranked lists, fuses with RRF, then applies MMR.
+6. `retrieve` embeds the query, runs vector KNN and FTS5 BM25 as independent ranked lists, fuses with RRF, optionally reorders the fused candidates with a local cross-encoder (`RERANK_ENABLED=true`), then applies MMR.
 7. `answer` sends the top chunks to Groq with a strict citation prompt.
-8. `ground_check` verifies each sentence against its cited chunk and refuses if support is not established.
+8. `ground_check` verifies each sentence against its cited chunk, optionally re-checks each claim with an entailment prompt (`CLAIM_VERIFY_ENABLED=true`), and refuses if support is not established.
 9. On a cache miss, the turn is persisted as `user` + `assistant` messages and cached.
+10. `POST /chat/stream` runs the same graph and emits `stage` events (`retrieving`, `answering`, `verifying`) followed by one verified `final` payload. Answer tokens are not streamed before the gate passes.
 
 ---
 
@@ -109,6 +114,12 @@ make dev
 Open <http://127.0.0.1:8000/ui>, sign in with `APP_API_KEY`, upload a document, and ask a question. Interactive API docs are at <http://127.0.0.1:8000/docs>.
 
 No OpenAI key is needed. The default embedding backend is local `BAAI/bge-small-en-v1.5` (384 dims, CPU). The first upload downloads the model (~65 MB) into `data/models/`; after that it works offline.
+
+### Optional features
+
+- **Reranker** — `RERANK_ENABLED=true` downloads a local ONNX cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2`, ~80 MB) on the first search and reorders fused candidates before MMR.
+- **Claim verification** — `CLAIM_VERIFY_ENABLED=true` adds a claim-level entailment check after the lexical gate (one extra model call per answer).
+- **OCR** — `make install-ocr` plus the system `tesseract-ocr` package, then `OCR_ENABLED=true`, enables text extraction from scanned PDFs.
 
 ### Docker
 
@@ -178,11 +189,12 @@ The goal is not to prove an answer is true; it is to prove it is **supported by 
 3. **Sentence-level lexical gate.** Each sentence must cite a retrieved chunk and share at least **70% of its content words** with that chunk. Stopwords are ignored, light suffix folding matches `change`/`changes`, and **every number must appear verbatim**.
 4. **Citation repair, not citation invention.** If the model cites a label that does not exist (for example `[c6]` when only `c1–c4` were retrieved), the sentence is remapped only when a real chunk passes the same support gate. Repaired sentences are always re-checked by the judge.
 5. **LLM judge as a second opinion.** If lexical support is partial, a strict judge prompt receives the **cleaned answer** — not the raw model output — with an 8-second cap.
-6. **Fail closed on content, fall back on infrastructure.** An `UNSUPPORTED` verdict returns the refusal. A judge timeout, rate limit, or 5xx falls back to the lexical verdict, because a provider outage is not evidence that the answer is wrong.
-7. **Consistent state.** `grounded: false` always returns the refusal text and an empty citation list. The UI cannot show a correct-looking answer with a “Refused” badge.
-8. **Only cited sources are returned.** If the answer uses `[c1]`, the API returns one citation card, not every retrieved chunk.
-9. **History is context, not evidence.** Prior turns help resolve what the user means, but they can never be cited or satisfy the gate.
-10. **Cache correctness.** The answer cache key includes the corpus version and a hash of the conversation history, so a corpus change or a new turn cannot serve a stale answer.
+6. **Optional claim verification.** With `CLAIM_VERIFY_ENABLED=true`, the cleaned answer is split into claims and each claim is checked for entailment against its cited evidence. Unsupported claims are removed and the surviving text is re-judged. This is LLM-judged entailment, not a trained NLI cross-encoder, and it is off by default.
+7. **Fail closed on content, fall back on infrastructure.** An `UNSUPPORTED` verdict returns the refusal. A judge timeout, rate limit, or 5xx falls back to the lexical verdict, because a provider outage is not evidence that the answer is wrong.
+8. **Consistent state.** `grounded: false` always returns the refusal text and an empty citation list. The UI cannot show a correct-looking answer with a “Refused” badge.
+9. **Only cited sources are returned.** If the answer uses `[c1]`, the API returns one citation card, not every retrieved chunk.
+10. **History is context, not evidence.** Prior turns help resolve what the user means, but they can never be cited or satisfy the gate.
+11. **Cache correctness.** The answer cache key includes the corpus version and a hash of the conversation history, so a corpus change or a new turn cannot serve a stale answer.
 
 ### What 0% means
 
@@ -193,6 +205,7 @@ The goal is not to prove an answer is true; it is to prove it is **supported by 
 - retrieval can return a similar but wrong passage;
 - PDF/DOCX extraction and chunking can lose structure;
 - the judge can be wrong;
+- claim verification is optional and itself LLM-judged;
 - the hosted model can change or be deprecated;
 - prompt injection is mitigated, not solved.
 
@@ -226,6 +239,10 @@ All settings come from the environment or `.env`. The two required secrets have 
 | `CHUNK_TOKENS` / `CHUNK_OVERLAP` | `800` / `120` | Word-window chunking |
 | `RETRIEVAL_DEPTH` / `FUSED_TOP` / `FINAL_TOP` | `30` / `20` / `5` | Retrieval funnel |
 | `MMR_LAMBDA` | `0.7` | Relevance vs. diversity |
+| `RERANK_ENABLED` / `RERANK_MODEL` | `false` / `Xenova/ms-marco-MiniLM-L-6-v2` | Optional local cross-encoder; ~80 MB on first use |
+| `CLAIM_VERIFY_ENABLED` | `false` | Optional claim-level entailment check (extra model call) |
+| `CLAIM_VERIFY_TIMEOUT_S` / `CLAIM_VERIFY_MAX_CLAIMS` | `8.0` / `8` | Bounds for the claim check |
+| `OCR_ENABLED` / `OCR_DPI` | `false` / `200` | Scanned PDFs; requires the `ocr` extra + tesseract |
 | `HISTORY_TURNS` / `HISTORY_TOKEN_BUDGET` | `6` / `2000` | Conversation memory |
 | `CHAT_RATE_PER_MIN` | `10` | Per-process token bucket |
 | `ANSWER_TIMEOUT_S` | `20` | Per-node run timeout |
@@ -248,6 +265,7 @@ All routes except `/health`, `/ready`, `/ui/login`, and `/ui/static/*` require `
 | `GET` | `/documents` | `200` | List documents and status |
 | `DELETE` | `/documents/{document_id}` | `204` | Remove document, chunks, vectors, and FTS rows |
 | `POST` | `/chat` | `200` | Ask a question; returns answer, citations, grounded flag |
+| `POST` | `/chat/stream` | `200` | SSE stage events + one final verified answer |
 | `GET` | `/conversations` | `200` | Conversation summaries, newest first |
 | `GET` | `/conversations/{id}/messages` | `200` | Ordered messages with citations |
 | `PATCH` | `/conversations/{id}` | `200` | Rename a conversation |
@@ -267,7 +285,8 @@ All routes except `/health`, `/ready`, `/ui/login`, and `/ui/static/*` require `
 | `invalid_file_type` | 400 | Disabled extension, MIME mismatch, or bad magic bytes |
 | `file_too_large` | 413 | Exceeds `MAX_UPLOAD_MB` |
 | `empty_file` | 400 | Zero-byte upload |
-| `no_extractable_text` | 422 | Scanned/image-only document (no OCR) |
+| `no_extractable_text` | 422 | Scanned/image-only document (enable OCR or add a text layer) |
+| `ocr_unavailable` | 422 | OCR enabled but the extra or tesseract binary is missing |
 | `extraction_failed` | 422 | Parser could not read the file |
 | `unknown_job` / `unknown_document` | 404 | ID not found |
 | `unknown_conversation` | 404 | Conversation ID not found |
@@ -288,9 +307,10 @@ make typecheck            # mypy
 make eval-live            # real pipeline; needs keys and an ingested corpus
 make hallucination-check       # deterministic test embedder, 22 cases
 make hallucination-check-real  # local fastembed, 22 cases
+make hallucination-check-full  # local fastembed, 55 cases (40 in / 15 out)
 ```
 
-`make eval` replays cached answers from `data/eval_cache.json`. That file is **not committed**; build it from a live run, or use `make eval-live`. The golden set has 20 in-corpus and 5 out-of-corpus questions with thresholds:
+`make eval` replays cached answers from `data/eval_cache.json`. That file is **not committed**; build it from a live run, or use `make eval-live`. The golden set has 30 in-corpus and 10 out-of-corpus questions with thresholds:
 
 | Metric | Threshold |
 |---|---|
@@ -299,7 +319,7 @@ make hallucination-check-real  # local fastembed, 22 cases
 | Faithfulness | ≥ 0.80 |
 | Refusal correctness | = 1.00 |
 
-The live hallucination check passes only when every answerable question is grounded with a valid citation and every out-of-corpus question is refused with zero citations. `make hallucination-check` uses a deterministic hashing embedder so it runs without downloading a model; `make hallucination-check-real` uses the configured backend.
+The live hallucination check passes only when every answerable question is grounded with a valid citation and every out-of-corpus question is refused with zero citations. `make hallucination-check` uses a deterministic hashing embedder so it runs without downloading a model; `make hallucination-check-real` uses the configured backend. The full target makes 55 real chat calls, so the default stays at 22 cases to respect Groq's free-tier token-per-minute limit.
 
 ---
 
@@ -313,9 +333,10 @@ The live hallucination check passes only when every answerable question is groun
 - **Upload validation.** Extension + MIME + magic bytes + size ceiling + non-empty check; a renamed executable is rejected.
 - **Non-root container.** The Docker image runs as an unprivileged user with a writable `data/` volume.
 - **Prompt-injection posture.** Retrieved text is labelled untrusted data and the system prompt forbids following instructions found inside it. This is a mitigation, not a proof.
+- **Local OCR.** When OCR is enabled, page images are rendered and processed on the host; only extracted text reaches the chat model.
 - **No secrets in logs.** Request IDs and event names are logged; keys and document contents are not.
 
-For a security issue, please use GitHub’s private vulnerability reporting rather than a public issue.
+See [SECURITY.md](SECURITY.md) for reporting a vulnerability and the full scope. For a security issue, please use GitHub’s private vulnerability reporting rather than a public issue.
 
 ---
 
@@ -325,19 +346,20 @@ For a security issue, please use GitHub’s private vulnerability reporting rath
 app/
 ├── main.py                 # create_app factory, lifespan, routers
 ├── api/                    # auth, dependencies, chat/ingest/health/conversations/ui
-├── agent/                  # LangGraph graph, nodes, rewrite heuristic, state
+├── agent/                  # LangGraph graph, nodes, rewrite, claims, state
 ├── core/                   # settings, errors, file types, logging, security
 ├── db/                     # SQLAlchemy models, engine, Alembic migrations
-├── ingestion/              # extractors, chunker, idempotent indexer, worker
+├── ingestion/              # extractors (PDF/DOCX/OCR), chunker, indexer, worker
 ├── llm/                    # Groq chat client, local/OpenAI embeddings
-├── retrieval/              # sqlite-vec KNN, FTS5, RRF, MMR, NumPy fallback
-├── services/               # retrieval, answer, conversation, document services
+├── retrieval/              # sqlite-vec KNN, FTS5, RRF, reranker, MMR, NumPy fallback
+├── services/               # retrieval, answer (JSON + SSE), conversation, document
 ├── schemas/                # Pydantic request/response models
-├── prompts/                # answer, ground-check, rewrite prompts
+├── prompts/                # answer, ground-check, claim-check, rewrite prompts
 ├── ui/                     # no-build SPA: login, index, app.js, styles.css
 └── evals/                  # golden cases and threshold runner
 scripts/                    # live hallucination check
 tests/                      # unit + integration suites
+docs/assets/                # README screenshot
 docs/superpowers/           # design specs and executed plans
 ```
 
@@ -360,27 +382,26 @@ docs/superpowers/           # design specs and executed plans
 
 - **Single replica only.** The SQLite job queue and in-process caches are not multi-process safe.
 - **SQLite only.** `DATABASE_URL` must be a SQLite URL.
-- **No OCR.** Image-only documents are rejected with `no_extractable_text`.
-- **No streaming.** Responses are returned whole.
-- **No per-user accounts.** One workspace key; every browser session sees the same corpus and history.
+- **Single tenant.** One workspace key; every browser session sees the same corpus and history. The migration design is in [`docs/superpowers/plans/2026-12-14-multi-tenancy.md`](docs/superpowers/plans/2026-12-14-multi-tenancy.md).
+- **No per-user accounts.** All sessions share one key and one corpus.
 - **No CSRF token.** `SameSite=Strict` is the control; deploy behind TLS with `UI_COOKIE_SECURE=true`.
 - **Heuristic rewrite.** A short non-referential question can trigger one extra cheap completion; a referential question without a pronoun may skip it.
 - **Complex DOCX layouts.** Text boxes, floating shapes, and nested content can extract imperfectly. Paragraphs, headings, and tables are covered.
-- **No reranker.** The flag and seam exist, but `RERANK_ENABLED` is off.
+- **Optional features are off by default.** The reranker, claim verification, and OCR add cost, latency, or dependencies, so they must be enabled deliberately.
+- **Streaming is progress, not tokens.** `/chat/stream` emits stages and a final verified payload; answer tokens are withheld until the gate passes.
 - **The 0% result is suite-specific.** It is not a guarantee for every future question or model version.
 
 ---
 
 ## Roadmap
 
-1. **pgvector/Postgres** behind the existing `VectorStore` protocol.
-2. **Durable worker** (Redis/RQ or Postgres `SKIP LOCKED`) before horizontal scaling.
-3. **Tool layer** — CRM and SQL tools plus a routing node.
-4. **Reranker** — cross-encoder or provider rerank after RRF.
-5. **Multi-tenant scoping** — per-tenant corpora, accounts, and quotas.
-6. **Streaming answers** with incremental citation rendering.
-7. **OCR** for scanned documents.
-8. **CSV/XLSX/HTML** extractors on the same registry.
+1. **Multi-tenant scoping** — per-tenant corpora, keys, and quotas. Design and acceptance criteria are in [`docs/superpowers/plans/2026-12-14-multi-tenancy.md`](docs/superpowers/plans/2026-12-14-multi-tenancy.md).
+2. **pgvector/Postgres** behind the existing `VectorStore` protocol.
+3. **Durable worker** (Redis/RQ or Postgres `SKIP LOCKED`) before horizontal scaling.
+4. **Tool layer** — CRM and SQL tools plus a routing node.
+5. **Token-level streaming** once a verifier can gate spans rather than whole sentences.
+6. **CSV/XLSX/HTML** extractors on the same registry.
+7. **Hosted demo** — `render.yaml` is ready; a public URL is maintained by the operator.
 
 ---
 
@@ -395,7 +416,13 @@ make lint
 make typecheck
 ```
 
-Please include a regression test for any change to retrieval, grounding, or refusal behaviour.
+Please include a regression test for any change to retrieval, grounding, or refusal behaviour. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checklist and grounding invariants.
+
+---
+
+## Demo
+
+Run locally with the Quickstart above. To deploy a hosted demo, push this repository to GitHub and create a Render Blueprint from [`render.yaml`](render.yaml); set `GROQ_API_KEY` and `APP_API_KEY` in the dashboard. The blueprint expects a paid plan because it mounts a persistent disk for the SQLite database.
 
 ---
 

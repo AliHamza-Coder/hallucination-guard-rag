@@ -8,6 +8,7 @@
     capabilities: { file_types: ["pdf", "docx", "txt", "md"], max_upload_mb: 25 },
     documents: [],
     sending: false,
+    streaming: true,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -125,8 +126,12 @@
     }
 
     const body = el("div", { class: "msg-body" });
-    if (message.pending) body.append(typingDots());
-    else body.textContent = message.content || "";
+    if (message.pending) {
+      body.append(typingDots());
+      if (message.stage) {
+        body.append(el("span", { class: "stage", text: message.stage }));
+      }
+    } else body.textContent = message.content || "";
 
     const article = el(
       "article",
@@ -293,6 +298,100 @@
     }
   }
 
+  function setPendingStage(label) {
+    const pending = [...state.messages].reverse().find((message) => message.pending);
+    if (!pending || pending.stage === label) return;
+    pending.stage = label;
+    renderMessages();
+  }
+
+  const STAGE_LABELS = {
+    rewriting: "Rewriting question…",
+    retrieving: "Retrieving sources…",
+    answering: "Drafting answer…",
+    verifying: "Verifying citations…",
+    refusing: "Checking the corpus…",
+  };
+
+  async function streamQuestion(question) {
+    const response = await fetch("/chat/stream", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, conversation_id: state.currentId }),
+    });
+    if (response.status === 401) {
+      window.location.assign("/ui/login");
+      throw new Error("Unauthorized");
+    }
+    if (!response.ok || !response.body) {
+      throw new Error(`Streaming unavailable (${response.status})`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let final = null;
+    let started = false;
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        started = true;
+        buffer += decoder.decode(value, { stream: true });
+
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const chunk = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const line = chunk
+            .split("\n")
+            .find((part) => part.startsWith("data: "));
+          if (line) {
+            const event = JSON.parse(line.slice(6));
+            if (event.type === "stage") {
+              setPendingStage(STAGE_LABELS[event.stage] || "Working…");
+            } else if (event.type === "error") {
+              const failure = new Error(event.message || "Streaming failed");
+              failure.streamStarted = true;
+              throw failure;
+            } else if (event.type === "final") {
+              final = event.data;
+            }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+    } catch (error) {
+      error.streamStarted = started;
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!final) {
+      const failure = new Error("Stream ended without a final answer");
+      failure.streamStarted = true;
+      throw failure;
+    }
+    return final;
+  }
+
+  async function askQuestion(question) {
+    if (state.streaming) {
+      try {
+        return await streamQuestion(question);
+      } catch (error) {
+        if (error.streamStarted || error.message === "Unauthorized") throw error;
+      }
+    }
+    return jsonApi("/chat", "POST", {
+      question,
+      conversation_id: state.currentId,
+    });
+  }
+
   async function submitQuestion(text) {
     const question = (text === undefined ? $("question").value : text).trim();
     if (!question || state.sending) return;
@@ -306,10 +405,7 @@
     renderMessages();
 
     try {
-      const data = await jsonApi("/chat", "POST", {
-        question,
-        conversation_id: state.currentId,
-      });
+      const data = await askQuestion(question);
       state.messages.pop();
       state.messages.push({
         role: "assistant",

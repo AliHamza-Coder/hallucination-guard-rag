@@ -21,6 +21,7 @@ from app.ingestion.worker import Worker
 from app.llm.client import ChatLLM
 from app.llm.embeddings import Embedder, build_embedder
 from app.retrieval.factory import build_store
+from app.retrieval.reranker import build_reranker
 from app.services.conversation_service import ConversationService
 from app.services.rag_service import RagService
 
@@ -46,7 +47,8 @@ def create_app(
 
     active_embedder = embedder or build_embedder(s)
     active_llm = llm or ChatLLM(s)
-    rag = RagService(session_f, store, active_embedder, s)
+    reranker = build_reranker(s)
+    rag = RagService(session_f, store, active_embedder, s, reranker=reranker)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

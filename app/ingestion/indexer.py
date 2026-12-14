@@ -41,6 +41,8 @@ class Indexer:
                 Path(doc.source_path),
                 file_type_from_name(doc.filename)
                 or Path(doc.source_path).suffix.lstrip(".").lower(),
+                ocr_enabled=self.settings.ocr_enabled,
+                ocr_dpi=self.settings.ocr_dpi,
             )
             chunks = chunk_text(text, doc.filename, self.settings)
 

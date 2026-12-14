@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
+from app.agent.claims import split_claims, verify_claims
 from app.agent.rewrite import is_referential
 from app.agent.state import AgentState
 from app.core.config import Settings
@@ -244,6 +245,24 @@ def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout:
         )
         if not cleaned:
             return {"answer": REFUSAL, "grounded": False, "citations": []}
+
+        if settings.claim_verify_enabled:
+            claims = split_claims(cleaned)
+            unsupported = await verify_claims(
+                claims,
+                state.get("contexts", {}),
+                llm,
+                settings.claim_verify_timeout_s,
+                settings.claim_verify_max_claims,
+            )
+            if unsupported:
+                kept = [claim for claim in claims if claim not in unsupported]
+                cleaned = " ".join(kept).strip()
+                if not cleaned:
+                    return {"answer": REFUSAL, "grounded": False, "citations": []}
+                # A claim we would have shown failed semantic verification, so
+                # the surviving text must be re-judged rather than trusted.
+                fully_supported = False
 
         grounded = fully_supported
         if not fully_supported:

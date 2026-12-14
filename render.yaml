@@ -1,0 +1,30 @@
+# Render blueprint for a hosted demo.
+# Note: persistent disks require a paid plan (starter or higher); the free plan
+# is ephemeral and will lose the SQLite database on redeploy/restart.
+services:
+  - type: web
+    name: hallucination-guard-rag
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /ready
+    autoDeploy: true
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: APP_API_KEY
+        sync: false
+      - key: UI_COOKIE_SECURE
+        value: "true"
+      - key: DATABASE_URL
+        value: sqlite:////app/data/app.db
+      - key: CHECKPOINT_DB
+        value: /app/data/checkpoints.db
+      - key: UPLOADS_DIR
+        value: /app/data/uploads
+      - key: WORKER_ENABLED
+        value: "true"
+    disk:
+      name: company-ai-data
+      mountPath: /app/data
+      sizeGB: 1

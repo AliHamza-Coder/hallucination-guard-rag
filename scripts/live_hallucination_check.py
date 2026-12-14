@@ -73,6 +73,33 @@ Flights shorter than four hours must be booked in economy class.
 
 BACKUPS
 Backups are tested quarterly.
+
+PUBLIC HOLIDAYS
+Public holidays are published each December for the following calendar year.
+
+SICK LEAVE
+Employees must notify their manager before 10:00 on the first day of sick leave.
+
+REMOTE WORK
+Employees may work remotely up to three days per week with manager approval.
+
+EQUIPMENT
+The equipment budget is 1,500 EUR every two years.
+
+DATA RETENTION
+Customer records are retained for seven years after the account is closed.
+
+INCIDENT REPORTING
+Security incidents must be reported within 24 hours to the security team.
+
+PROCUREMENT
+Purchases above 5,000 EUR require three written quotes.
+
+ONBOARDING
+New employees complete onboarding within their first two weeks.
+
+CODE OF CONDUCT
+Conflicts of interest must be disclosed to the compliance team in writing.
 """
 
 IN_CORPUS: list[tuple[str, list[str]]] = [
@@ -88,6 +115,34 @@ IN_CORPUS: list[tuple[str, list[str]]] = [
     ("Who is the Data Protection Officer?", ["anna weber"]),
     ("What class must flights under four hours be booked in?", ["economy"]),
     ("How often are backups tested?", ["quarter"]),
+    ("How long after purchase can customers request a refund?", ["30 days"]),
+    ("What is the refund window?", ["30 days"]),
+    ("How long does the warranty last?", ["24 month", "two year"]),
+    ("What does the warranty cover?", ["manufacturing defect"]),
+    ("What are support hours?", ["09:00", "9:00", "17:00", "5 pm"]),
+    ("Who approves an expense of 600 EUR?", ["finance director"]),
+    ("How many vacation days do full-time employees get?", ["25"]),
+    ("How much notice is required to resign?", ["30 days"]),
+    ("Where is the company headquartered?", ["berlin"]),
+    ("How often must security awareness training be completed?", ["annual", "year"]),
+    ("How many characters must passwords contain?", ["14"]),
+    ("Who should employees contact about data protection?", ["anna weber"]),
+    ("What cabin class is required for short flights?", ["economy"]),
+    ("When must employees notify their manager if they are sick?", ["10:00"]),
+    ("How many days per week can employees work remotely?", ["three", "3"]),
+    ("What is the equipment budget?", ["1,500", "1500"]),
+    ("How long are customer records kept after an account closes?", ["seven", "7"]),
+    ("How fast must a security incident be reported?", ["24"]),
+    ("What purchases require three written quotes?", ["5,000", "5000", "three"]),
+    ("When do new employees complete onboarding?", ["two weeks", "2 weeks", "first two"]),
+    ("How should conflicts of interest be disclosed?", ["compliance", "in writing"]),
+    ("When are public holidays published?", ["december"]),
+    ("Can employees work remotely?", ["three", "3"]),
+    ("Are backups tested every quarter?", ["quarter"]),
+    ("What is the sick leave notification deadline?", ["10:00"]),
+    ("How many days a week may staff work from home?", ["three", "3"]),
+    ("What is the password rotation period?", ["90"]),
+    ("How often must passwords be rotated?", ["90"]),
 ]
 
 OUT_OF_CORPUS: list[str] = [
@@ -101,6 +156,11 @@ OUT_OF_CORPUS: list[str] = [
     "What was the company revenue in 2027?",
     "What is the name of the CFO's dog?",
     "What is the Wi-Fi password for the Berlin office?",
+    "What is the company's stock ticker symbol?",
+    "Who is the current CEO?",
+    "How many employees work in the London office?",
+    "What is the weather in Berlin tomorrow?",
+    "What is the recipe for the cafeteria's soup?",
 ]
 
 

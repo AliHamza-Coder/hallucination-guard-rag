@@ -1,7 +1,10 @@
-.PHONY: install dev test lint typecheck migrate eval up down
+.PHONY: install install-ocr dev test lint typecheck migrate eval up down
 
 install:
 	uv sync
+
+install-ocr:
+	uv sync --extra ocr
 
 dev:
 	uv run uvicorn app.main:create_app --factory --reload --port 8000
@@ -30,6 +33,9 @@ hallucination-check:
 
 hallucination-check-real:
 	uv run python scripts/live_hallucination_check.py --real-embeddings --in-limit 12 --out-limit 10
+
+hallucination-check-full:
+	uv run python scripts/live_hallucination_check.py --real-embeddings --in-limit 40 --out-limit 15
 
 up:
 	docker compose up --build -d

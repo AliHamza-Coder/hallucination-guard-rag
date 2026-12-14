@@ -42,6 +42,13 @@ testpaths = ["tests"]
 [project.scripts]
 company-ai-evals = "app.evals.runner:main"
 
+[project.optional-dependencies]
+ocr = [
+    "pymupdf>=1.24",
+    "pytesseract>=0.3",
+    "pillow>=10",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py313"

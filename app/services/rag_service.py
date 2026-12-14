@@ -7,14 +7,23 @@ from app.core.errors import CompanyAIError
 from app.db.models import Chunk, Document
 from app.retrieval.base import SearchHit
 from app.retrieval.fusion import mmr, rrf_fuse
+from app.retrieval.reranker import NoopReranker, Reranker
 
 
 class RagService:
-    def __init__(self, session_factory, store, embedder, settings: Settings):
+    def __init__(
+        self,
+        session_factory,
+        store,
+        embedder,
+        settings: Settings,
+        reranker: Reranker | None = None,
+    ):
         self.session_factory = session_factory
         self.store = store
         self.embedder = embedder
         self.settings = settings
+        self.reranker = reranker or NoopReranker()
 
     def _assert_embedding_model_consistent(self) -> None:
         with self.session_factory() as session:
@@ -41,8 +50,13 @@ class RagService:
             question, self.settings.retrieval_depth
         )
         fused = rrf_fuse([vector_hits, keyword_hits], k=self.settings.rrf_k)
+        candidates = fused[: self.settings.fused_top]
+        if self.settings.rerank_enabled:
+            candidates = self.reranker.rerank(
+                question, candidates, self.settings.fused_top
+            )
         return mmr(
-            fused[: self.settings.fused_top],
+            candidates,
             query_vector,
             self.settings.final_top,
             self.settings.mmr_lambda,

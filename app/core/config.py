@@ -47,6 +47,17 @@ class Settings(BaseSettings):
     final_top: int = 5
     mmr_lambda: float = 0.7
     rerank_enabled: bool = False
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_cache_dir: Path = Path("data/models")
+
+    # Optional second verification layer: claim extraction + LLM entailment.
+    claim_verify_enabled: bool = False
+    claim_verify_timeout_s: float = 8.0
+    claim_verify_max_claims: int = 8
+
+    # Optional OCR for scanned PDFs (requires the `ocr` extra and tesseract).
+    ocr_enabled: bool = False
+    ocr_dpi: int = 200
 
     history_turns: int = 6
     history_token_budget: int = 2000
