@@ -24,10 +24,10 @@
 
 ## Tasks
 
-- [ ] **Task 1: Failing tests** — split answers with citations; parse `1 SUPPORTED` / `2 UNSUPPORTED`; a fake LLM marks one claim unsupported and it is removed from the final answer; a raising LLM leaves the lexical answer intact.
-- [ ] **Task 2: Implement `claims.py`** with a strict prompt (`app/prompts/claim_check.md`) and bounded claim count (overflow claims are checked too? No — overflow claims are retained only if lexical gate passed; document cap).
-- [ ] **Task 3: Integrate into `ground_check`** after lexical cleaning and before citation filtering.
-- [ ] **Task 4: Tests + lint + mypy.**
+- [x] **Task 1: Failing tests** — split answers with citations; parse `1 SUPPORTED` / `2 UNSUPPORTED`; a fake LLM marks one claim unsupported and it is removed from the final answer; a raising LLM leaves the lexical answer intact.
+- [x] **Task 2: Implement `claims.py`** with a strict prompt (`app/prompts/claim_check.md`) and bounded claim count (overflow claims are checked too? No — overflow claims are retained only if lexical gate passed; document cap).
+- [x] **Task 3: Integrate into `ground_check`** after lexical cleaning and before citation filtering.
+- [x] **Task 4: Tests + lint + mypy.**
 
 ## Acceptance
 

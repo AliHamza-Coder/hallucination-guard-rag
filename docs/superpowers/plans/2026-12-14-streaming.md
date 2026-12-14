@@ -28,11 +28,11 @@ Event payloads:
 
 ## Tasks
 
-- [ ] **Task 1: Refactor `AnswerService`** — extract cache-key/history setup and finalization so `answer()` and `answer_events()` cannot drift.
-- [ ] **Task 2: Implement `answer_events()`** — cache hit emits `final` immediately; otherwise stream node updates, accumulate final state, persist and cache once.
-- [ ] **Task 3: Add SSE route** with `Cache-Control: no-cache`, `X-Accel-Buffering: no`, and rate limiting identical to `/chat`.
-- [ ] **Task 4: UI** — pending bubble shows stage text; final replaces it; on network/parse failure fall back to `jsonApi("/chat", ...)`.
-- [ ] **Task 5: Tests + lint + mypy.**
+- [x] **Task 1: Refactor `AnswerService`** — extract cache-key/history setup and finalization so `answer()` and `answer_events()` cannot drift.
+- [x] **Task 2: Implement `answer_events()`** — cache hit emits `final` immediately; otherwise stream node updates, accumulate final state, persist and cache once.
+- [x] **Task 3: Add SSE route** with `Cache-Control: no-cache`, `X-Accel-Buffering: no`, and rate limiting identical to `/chat`.
+- [x] **Task 4: UI** — pending bubble shows stage text; final replaces it; on network/parse failure fall back to `jsonApi("/chat", ...)`.
+- [x] **Task 5: Tests + lint + mypy.**
 
 ## Acceptance
 

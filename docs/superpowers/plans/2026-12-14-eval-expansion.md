@@ -18,10 +18,10 @@
 
 ## Tasks
 
-- [ ] **Task 1: Golden set** — 30 in-corpus cases covering refunds/shipping paraphrases; 10 out-of-corpus unanswerable questions.
-- [ ] **Task 2: Live check corpus** — add holiday, sick leave, remote work, equipment, data retention, incident reporting, procurement, and training sections; add matching `IN_CORPUS` keyword checks; add 5 more out-of-corpus questions.
-- [ ] **Task 3: Tests** — assert 40 golden cases, unique questions, every in-corpus expectation non-empty, every out-of-corpus expectation `None`; assert live corpus has ≥ 40 in-corpus and ≥ 15 out-of-corpus cases with no duplicate questions.
-- [ ] **Task 4: Docs + Makefile** — document `make hallucination-check-full`; note live runs consume Groq TPM.
+- [x] **Task 1: Golden set** — 30 in-corpus cases covering refunds/shipping paraphrases; 10 out-of-corpus unanswerable questions.
+- [x] **Task 2: Live check corpus** — add holiday, sick leave, remote work, equipment, data retention, incident reporting, procurement, and training sections; add matching `IN_CORPUS` keyword checks; add 5 more out-of-corpus questions.
+- [x] **Task 3: Tests** — assert 40 golden cases, unique questions, every in-corpus expectation non-empty, every out-of-corpus expectation `None`; assert live corpus has ≥ 40 in-corpus and ≥ 15 out-of-corpus cases with no duplicate questions.
+- [x] **Task 4: Docs + Makefile** — document `make hallucination-check-full`; note live runs consume Groq TPM.
 
 ## Acceptance
 

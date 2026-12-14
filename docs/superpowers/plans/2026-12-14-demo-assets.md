@@ -16,10 +16,10 @@
 
 ## Tasks
 
-- [ ] **Task 1: Seed and run** — start the app on a throwaway SQLite DB, ingest a small handbook, ask "How long do refunds take?" and confirm a grounded answer with a citation.
-- [ ] **Task 2: Capture** — headless Chrome screenshot at 1440×900, signed-in UI, answer visible.
-- [ ] **Task 3: Commit asset + README embed.**
-- [ ] **Task 4: Render blueprint** — Docker service, `/health` check, persistent disk at `/app/data`, `GROQ_API_KEY`/`APP_API_KEY` marked `sync: false`.
+- [x] **Task 1: Seed and run** — start the app on a throwaway SQLite DB, ingest a small handbook, ask "How long do refunds take?" and confirm a grounded answer with a citation.
+- [x] **Task 2: Capture** — headless Chrome screenshot at 1440×900, signed-in UI, answer visible.
+- [x] **Task 3: Commit asset + README embed.**
+- [x] **Task 4: Render blueprint** — Docker service, `/health` check, persistent disk at `/app/data`, `GROQ_API_KEY`/`APP_API_KEY` marked `sync: false`.
 
 ## Acceptance
 
