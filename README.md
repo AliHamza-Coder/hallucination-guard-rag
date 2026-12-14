@@ -54,12 +54,26 @@ The one remaining miss is a “Why is the Berlin hotel limit €500?” presuppo
 ### Automated suite
 
 ```bash
-make test        # 172 tests, no network
+make test        # 173 tests, no network
 make lint        # Ruff clean
 make typecheck   # mypy clean across 69 source files
 ```
 
 The same frozen lockfile is tested under Python 3.13 in CI.
+
+### Full live hallucination suite
+
+`make hallucination-check-full` ran all **55** cases (40 in-corpus, 15 out-of-corpus) against Groq `openai/gpt-oss-120b` with local `BAAI/bge-small-en-v1.5` embeddings:
+
+| Metric | Result |
+|---|---|
+| Hallucinations | **0 / 55 (0%)** |
+| Errors | **0 / 55** |
+| Answerable questions grounded with the expected content | **39 / 40 (97.5%)** |
+| Out-of-corpus questions refused with zero citations | **15 / 15 (100%)** |
+| Latency p50 / p95 | **0.75 s / 3.15 s** |
+
+The single in-corpus miss was “Who approves an expense of 600 EUR?”, which requires inferring that 600 exceeds the 500 EUR approval threshold. It refused safely instead of inventing an approver, so it is not a hallucination but is counted as a content miss. As with the 26-case run, 0% is specific to this finite suite and model version, not a universal guarantee.
 
 ---
 
