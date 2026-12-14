@@ -52,6 +52,13 @@ def test_tampered_cookie_is_rejected(client):
     assert client.get("/ui/", follow_redirects=False).status_code == 303
 
 
+def test_tenant_cookie_is_rejected_when_multi_tenancy_is_disabled(client, settings):
+    from app.api.auth import issue_session
+
+    client.cookies.set("cai_session", issue_session(settings, "tenant-a"))
+    assert client.get("/capabilities").status_code == 401
+
+
 def test_header_auth_still_works(client):
     assert client.get("/capabilities", headers=HEADERS).status_code == 200
 

@@ -16,10 +16,6 @@ def get_app_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def current_tenant(request: Request) -> str:
-    return getattr(request.state, "tenant_id", DEFAULT_TENANT)
-
-
 def require_auth(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
@@ -37,8 +33,9 @@ def require_auth(
     if token:
         tenant_id = verify_session(settings, token)
         if tenant_id is not None and (
-            not settings.multi_tenancy_enabled
-            or tenant_is_active(request.app.state.session_factory, tenant_id)
+            tenant_is_active(request.app.state.session_factory, tenant_id)
+            if settings.multi_tenancy_enabled
+            else tenant_id == DEFAULT_TENANT
         ):
             request.state.tenant_id = tenant_id
             return tenant_id

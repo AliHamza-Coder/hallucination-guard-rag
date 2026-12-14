@@ -54,9 +54,9 @@ The one remaining miss is a “Why is the Berlin hotel limit €500?” presuppo
 ### Automated suite
 
 ```bash
-make test        # 153 tests, no network
+make test        # 172 tests, no network
 make lint        # Ruff clean
-make typecheck   # mypy clean across 66 source files
+make typecheck   # mypy clean across 69 source files
 ```
 
 The same frozen lockfile is tested under Python 3.13 in CI.
@@ -86,7 +86,7 @@ flowchart LR
 
 1. `POST /chat` authenticates `X-API-Key` or the signed UI cookie and consumes a rate-limit token.
 2. The last `HISTORY_TURNS` messages are loaded and trimmed to `HISTORY_TOKEN_BUDGET`.
-3. The cache key is `(question_hash, corpus_version, history_hash)`; a hit returns immediately and still persists the turn.
+3. The cache key is `(tenant_id, question_hash, corpus_version, history_hash)`; a hit returns immediately and still persists the turn.
 4. A per-conversation `asyncio.Lock` serialises turns on the same thread.
 5. `rewrite` turns a referential follow-up into a standalone query; otherwise it is a pass-through.
 6. `retrieve` embeds the query, runs vector KNN and FTS5 BM25 as independent ranked lists, fuses with RRF, optionally reorders the fused candidates with a local cross-encoder (`RERANK_ENABLED=true`), then applies MMR.
