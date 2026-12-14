@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api.deps import require_auth
 from app.core.security import enforce_rate, sanitize_filename, validate_upload
+from app.core.tenancy import bump_corpus_version, tenant_bucket
 from app.schemas.ingest import IngestResponse
 from app.services.document_service import DocumentService
 
@@ -24,10 +25,10 @@ def _service(request: Request) -> DocumentService:
 async def ingest(
     request: Request,
     file: UploadFile = File(...),
-    _: None = Depends(require_auth),
+    tenant_id: str = Depends(require_auth),
 ):
     settings = request.app.state.settings
-    enforce_rate(request.app.state.ingest_bucket, "single-tenant")
+    enforce_rate(tenant_bucket(request.app, "ingest", tenant_id), tenant_id)
     filename = sanitize_filename(file.filename)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
 
@@ -74,9 +75,10 @@ async def ingest(
         mime,
         digest.hexdigest(),
         size,
+        tenant_id=tenant_id,
     )
     if created:
-        request.app.state.corpus_version += 1
+        bump_corpus_version(request.app.state, tenant_id)
 
     body = IngestResponse(
         document_id=doc.id,
@@ -87,29 +89,44 @@ async def ingest(
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str, request: Request, _: None = Depends(require_auth)):
+def get_job(
+    job_id: str,
+    request: Request,
+    tenant_id: str = Depends(require_auth),
+):
     from app.core.errors import NotFound
 
-    job = _service(request).get_job(job_id)
+    job = _service(request).get_job(job_id, tenant_id=tenant_id)
     if job is None:
         raise NotFound("unknown_job", "Job not found")
     return DocumentService.job_response(job).model_dump()
 
 
 @router.get("/documents")
-def list_documents(request: Request, _: None = Depends(require_auth)):
-    return [d.model_dump() for d in _service(request).list_documents()]
+def list_documents(
+    request: Request,
+    tenant_id: str = Depends(require_auth),
+):
+    return [
+        d.model_dump()
+        for d in _service(request).list_documents(tenant_id=tenant_id)
+    ]
 
 
 @router.delete("/documents/{document_id}", status_code=204)
 async def delete_document(
-    document_id: str, request: Request, _: None = Depends(require_auth)
+    document_id: str,
+    request: Request,
+    tenant_id: str = Depends(require_auth),
 ):
+    service = _service(request)
+    # Never touch the shared index for a document owned by another tenant.
+    if not await asyncio.to_thread(service.owns, document_id, tenant_id=tenant_id):
+        return Response(status_code=204)
     # Remove from the index first so a failure cannot leave a deleted document
     # searchable; if this succeeds but the DB delete fails, the join in
     # load_hits already hides non-ready documents.
     await asyncio.to_thread(request.app.state.store.delete_document, document_id)
-    await asyncio.to_thread(_service(request).delete, document_id)
-    request.app.state.corpus_version += 1
-    request.app.state.answer_cache.clear()
+    await asyncio.to_thread(service.delete, document_id, tenant_id=tenant_id)
+    bump_corpus_version(request.app.state, tenant_id)
     return Response(status_code=204)

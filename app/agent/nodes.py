@@ -212,7 +212,8 @@ def make_nodes(rag: RagService, llm: ChatLLM, settings: Settings, judge_timeout:
 
     async def retrieve(state: AgentState) -> AgentState:
         query = state.get("standalone_question") or state["question"]
-        hits = await asyncio.to_thread(rag.retrieve, query)
+        tenant_id = state.get("tenant_id", "default")
+        hits = await asyncio.to_thread(rag.retrieve, query, tenant_id)
         contexts = {f"c{i + 1}": hit.content for i, hit in enumerate(hits)}
         citations = [
             {

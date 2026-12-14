@@ -77,6 +77,69 @@ def test_store_roundtrip(tmp_path, store_cls_name):
     assert store.stats()["keywords"] == 0
 
 
+@pytest.mark.parametrize(
+    "store_cls_name", ["SqliteVecStore", "NumpyCosineStore"]
+)
+def test_store_scopes_search_and_keywords_to_a_tenant(tmp_path, store_cls_name):
+    import app.retrieval.numpy_store as np_mod
+    import app.retrieval.sqlite_vec_store as vec_mod
+    from app.db.base import make_engine, session_factory
+    from app.db.models import Base, Chunk, Document
+    from app.retrieval.base import VectorRow
+
+    engine = make_engine(f"sqlite:///{tmp_path}/tenant.db")
+    Base.metadata.create_all(engine)
+    S = session_factory(engine)
+    seeded = {}
+    with S() as session:
+        for tenant_id, content, vector, sha in [
+            ("tenant-a", "refund policy", [1.0, 0.0, 0.0], "a"),
+            ("tenant-b", "shipping policy", [0.0, 1.0, 0.0], "b"),
+        ]:
+            doc = Document(
+                tenant_id=tenant_id,
+                filename=f"{tenant_id}.pdf",
+                source_path="x",
+                sha256=sha,
+                size_bytes=1,
+                mime="application/pdf",
+                status="ready",
+            )
+            session.add(doc)
+            session.flush()
+            chunk = Chunk(
+                tenant_id=tenant_id,
+                document_id=doc.id,
+                ordinal=0,
+                content=content,
+                token_count=2,
+                content_hash=f"hash-{sha}",
+                embedding=np.array(vector, dtype=np.float32).tobytes(),
+                embedding_model="m",
+                dim=3,
+            )
+            session.add(chunk)
+            session.flush()
+            seeded[tenant_id] = (doc.id, chunk.id, content, vector)
+        session.commit()
+
+    cls = getattr(vec_mod, store_cls_name, None) or getattr(np_mod, store_cls_name)
+    store = cls(tmp_path / "tenant.db", 3)
+    for document_id, chunk_id, content, vector in seeded.values():
+        store.sync_document(
+            document_id, [chunk_id], [VectorRow(chunk_id, content, vector)]
+        )
+
+    a_hits = store.search([1.0, 0.0, 0.0], k=5, tenant_id="tenant-a")
+    b_hits = store.search([1.0, 0.0, 0.0], k=5, tenant_id="tenant-b")
+    assert [hit.filename for hit in a_hits] == ["tenant-a.pdf"]
+    assert [hit.filename for hit in b_hits] == ["tenant-b.pdf"]
+
+    assert store.keyword_search("refund", k=5, tenant_id="tenant-a")
+    assert store.keyword_search("shipping", k=5, tenant_id="tenant-a") == []
+    assert store.keyword_search("shipping", k=5, tenant_id="tenant-b")
+
+
 def test_store_recreates_an_empty_index_with_a_new_dim(tmp_path):
     from app.retrieval.sqlite_vec_store import SqliteVecStore
 

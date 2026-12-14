@@ -14,6 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import CompanyAIError
 from app.core.logging import configure_logging
 from app.core.security import TokenBucket
+from app.core.tenancy import bump_corpus_version
 from app.db.base import make_engine, session_factory, sqlite_path_from_url
 from app.db.models import Base
 from app.ingestion.indexer import Indexer
@@ -64,9 +65,8 @@ def create_app(
         if s.worker_enabled:
             indexer = Indexer(session_f, store, active_embedder, s)
 
-            def _bump() -> None:
-                app.state.corpus_version += 1
-                app.state.answer_cache.clear()
+            def _bump(tenant_id: str) -> None:
+                bump_corpus_version(app.state, tenant_id)
 
             worker = Worker(session_f, indexer, poll_s=s.worker_poll_s, on_success=_bump)
             await worker.start()
@@ -86,6 +86,7 @@ def create_app(
     app.state.llm = active_llm
     app.state.embedder = active_embedder
     app.state.corpus_version = 0
+    app.state.corpus_versions = {}
     app.state.answer_cache = {}
     app.state.thread_locks = {}
     app.state.conversations = ConversationService(session_f, s)
@@ -93,6 +94,8 @@ def create_app(
     app.state.ingest_bucket = TokenBucket(
         s.ingest_rate_per_min, burst=s.ingest_rate_per_min
     )
+    app.state.chat_buckets = {}
+    app.state.ingest_buckets = {}
     app.state.login_bucket = TokenBucket(
         s.login_rate_per_min, burst=s.login_rate_per_min
     )

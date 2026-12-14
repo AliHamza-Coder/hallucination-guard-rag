@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import secrets
 from html import escape
 from pathlib import Path
 
@@ -15,6 +14,7 @@ from app.api.auth import (
 )
 from app.core.errors import CompanyAIError
 from app.core.security import enforce_rate
+from app.services.tenant_service import resolve_tenant
 
 UI_DIR = Path(__file__).resolve().parents[2] / "ui"
 router = APIRouter(include_in_schema=False)
@@ -22,7 +22,7 @@ router = APIRouter(include_in_schema=False)
 
 def _has_session(request: Request) -> bool:
     token = request.cookies.get(SESSION_COOKIE)
-    return bool(token and verify_session(request.app.state.settings, token))
+    return bool(token and verify_session(request.app.state.settings, token) is not None)
 
 
 def _login_html(error: str = "") -> str:
@@ -58,11 +58,15 @@ def login(request: Request, api_key: str = Form(...)):
             status_code=429,
         )
 
-    if not secrets.compare_digest(api_key, settings.app_api_key):
+    tenant_id = resolve_tenant(settings, request.app.state.session_factory, api_key)
+    if tenant_id is None:
         return HTMLResponse(_login_html("Invalid API key."), status_code=401)
 
     response = RedirectResponse("/ui/", status_code=303)
-    response.set_cookie(value=issue_session(settings), **session_cookie_options(settings))
+    response.set_cookie(
+        value=issue_session(settings, tenant_id),
+        **session_cookie_options(settings),
+    )
     return response
 
 

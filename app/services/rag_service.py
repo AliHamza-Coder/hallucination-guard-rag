@@ -25,13 +25,16 @@ class RagService:
         self.settings = settings
         self.reranker = reranker or NoopReranker()
 
-    def _assert_embedding_model_consistent(self) -> None:
+    def _assert_embedding_model_consistent(self, tenant_id: str) -> None:
         with self.session_factory() as session:
             models = set(
                 session.scalars(
                     select(Chunk.embedding_model)
                     .join(Document, Document.id == Chunk.document_id)
-                    .where(Document.status == "ready")
+                    .where(
+                        Document.status == "ready",
+                        Document.tenant_id == tenant_id,
+                    )
                     .distinct()
                 ).all()
             )
@@ -42,12 +45,14 @@ class RagService:
                 409,
             )
 
-    def retrieve(self, question: str) -> list[SearchHit]:
-        self._assert_embedding_model_consistent()
+    def retrieve(self, question: str, tenant_id: str = "default") -> list[SearchHit]:
+        self._assert_embedding_model_consistent(tenant_id)
         query_vector = self.embedder.embed_one(question)
-        vector_hits = self.store.search(query_vector, self.settings.retrieval_depth)
+        vector_hits = self.store.search(
+            query_vector, self.settings.retrieval_depth, tenant_id=tenant_id
+        )
         keyword_hits = self.store.keyword_search(
-            question, self.settings.retrieval_depth
+            question, self.settings.retrieval_depth, tenant_id=tenant_id
         )
         fused = rrf_fuse([vector_hits, keyword_hits], k=self.settings.rrf_k)
         candidates = fused[: self.settings.fused_top]

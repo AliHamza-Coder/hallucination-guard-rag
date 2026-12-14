@@ -88,7 +88,12 @@ def delete_fts(conn: sqlite3.Connection, document_id: str) -> None:
     conn.commit()
 
 
-def fts_search(conn: sqlite3.Connection, query: str, k: int) -> list[tuple[str, float]]:
+def fts_search(
+    conn: sqlite3.Connection,
+    query: str,
+    k: int,
+    tenant_id: str = "default",
+) -> list[tuple[str, float]]:
     match = _fts_query(query)
     if not match:
         return []
@@ -97,10 +102,17 @@ def fts_search(conn: sqlite3.Connection, query: str, k: int) -> list[tuple[str, 
         SELECT chunk_id, bm25(chunks_fts) AS rank
         FROM chunks_fts
         WHERE chunks_fts MATCH ?
+          AND chunk_id IN (
+              SELECT m.chunk_id
+              FROM chunk_index_map m
+              JOIN chunks c ON c.id = m.chunk_id
+              JOIN documents d ON d.id = c.document_id
+              WHERE d.status = 'ready' AND d.tenant_id = ?
+          )
         ORDER BY rank ASC
         LIMIT ?
         """,
-        (match, k),
+        (match, tenant_id, k),
     ).fetchall()
     return [(row[0], -float(row[1])) for row in rows]
 
@@ -110,6 +122,7 @@ def load_hits(
     chunk_ids: Sequence[str],
     scores: dict[str, float] | None = None,
     include_vectors: bool = True,
+    tenant_id: str = "default",
 ) -> list[SearchHit]:
     if not chunk_ids:
         return []
@@ -120,8 +133,9 @@ def load_hits(
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
         WHERE c.id IN ({placeholders}) AND d.status = 'ready'
+          AND d.tenant_id = ?
         """,
-        list(chunk_ids),
+        [*chunk_ids, tenant_id],
     ).fetchall()
     meta = {row[0]: row for row in rows}
     hits: list[SearchHit] = []

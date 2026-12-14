@@ -118,23 +118,39 @@ class SqliteVecStore:
                 self._conn.rollback()
                 raise
 
-    def search(self, vector: Sequence[float], k: int) -> list[SearchHit]:
+    def search(
+        self, vector: Sequence[float], k: int, tenant_id: str = "default"
+    ) -> list[SearchHit]:
         with self._lock:
+            total = self._conn.execute(
+                "SELECT count(*) FROM chunks_vec"
+            ).fetchone()[0]
+            if not total:
+                return []
+            # sqlite-vec cannot filter by tenant inside the KNN query, so scan
+            # all stored vectors and tenant-filter in load_hits before slicing.
             rows = self._conn.execute(
                 "SELECT chunk_id, distance FROM chunks_vec "
                 "WHERE embedding MATCH ? AND k = ?",
-                (sqlite_vec.serialize_float32(list(vector)), k),
+                (sqlite_vec.serialize_float32(list(vector)), max(k, total)),
             ).fetchall()
             ids = [row[0] for row in rows]
             scores = {row[0]: 1.0 / (1.0 + float(row[1])) for row in rows}
-            hits = load_hits(self._conn, ids, scores)
+            hits = load_hits(self._conn, ids, scores, tenant_id=tenant_id)
             self._conn.commit()
-            return hits
+            return hits[:k]
 
-    def keyword_search(self, query: str, k: int) -> list[SearchHit]:
+    def keyword_search(
+        self, query: str, k: int, tenant_id: str = "default"
+    ) -> list[SearchHit]:
         with self._lock:
-            rows = fts_search(self._conn, query, k)
-            hits = load_hits(self._conn, [row[0] for row in rows], dict(rows))
+            rows = fts_search(self._conn, query, k, tenant_id=tenant_id)
+            hits = load_hits(
+                self._conn,
+                [row[0] for row in rows],
+                dict(rows),
+                tenant_id=tenant_id,
+            )
             self._conn.commit()
             return hits
 

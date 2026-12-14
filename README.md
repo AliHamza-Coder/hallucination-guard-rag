@@ -24,7 +24,7 @@ Most RAG demos optimise for answering. This one optimises for **not making thing
 - Conversation history helps resolve follow-ups, but is **never** treated as evidence.
 - Embeddings run locally on CPU by default, so no second paid provider is required.
 
-The scope is deliberately narrow: multi-format ingestion, hybrid retrieval, a cited answer graph, multi-turn memory, a no-build web UI, and an evaluation suite. There is no CRM/SQL tool layer, no Google Drive connector, and no multi-tenancy.
+The scope is deliberately narrow: multi-format ingestion, hybrid retrieval, a cited answer graph, multi-turn memory, a no-build web UI, an evaluation suite, and opt-in multi-tenancy. There is no CRM/SQL tool layer and no Google Drive connector.
 
 ---
 
@@ -243,6 +243,17 @@ All settings come from the environment or `.env`. The two required secrets have 
 | `CLAIM_VERIFY_ENABLED` | `false` | Optional claim-level entailment check (extra model call) |
 | `CLAIM_VERIFY_TIMEOUT_S` / `CLAIM_VERIFY_MAX_CLAIMS` | `8.0` / `8` | Bounds for the claim check |
 | `OCR_ENABLED` / `OCR_DPI` | `false` / `200` | Scanned PDFs; requires the `ocr` extra + tesseract |
+| `MULTI_TENANCY_ENABLED` | `false` | Scope documents, retrieval, conversations, caches, locks, and rate buckets by tenant API key |
+
+### Multi-tenancy (opt-in)
+
+Set `MULTI_TENANCY_ENABLED=true`, then create a tenant:
+
+```bash
+uv run python scripts/create_tenant.py "Acme Corp"
+```
+
+The script prints a tenant id and a one-time API key; only the key's SHA-256 hash is stored. Requests using that key in `X-API-Key` (or the UI login form) see only their own documents, retrieval results, conversations, answer cache entries, thread locks, and rate-limit bucket. `APP_API_KEY` keeps working and maps to the `default` tenant, so existing single-tenant installs need no data migration. Retrieval isolation is enforced by document-ownership joins in both vector and keyword search, so the shared vector/FTS index never returns another tenant's chunks.
 | `HISTORY_TURNS` / `HISTORY_TOKEN_BUDGET` | `6` / `2000` | Conversation memory |
 | `CHAT_RATE_PER_MIN` | `10` | Per-process token bucket |
 | `ANSWER_TIMEOUT_S` | `20` | Per-node run timeout |
@@ -329,7 +340,7 @@ The live hallucination check passes only when every answerable question is groun
 - **Constant-time API key comparison.** `secrets.compare_digest` on `X-API-Key` and the login form.
 - **Signed browser sessions.** `cai_session` is HttpOnly, `SameSite=Strict`, `Path=/`, 7-day `Max-Age`, and `Secure` when `UI_COOKIE_SECURE=true`.
 - **Dual authentication.** Protected routes accept a valid header **or** a valid session cookie.
-- **Rate limits.** Per-process token buckets for chat, ingest, and login.
+- **Rate limits.** Per-process token buckets for chat, ingest, and login, partitioned per tenant when multi-tenancy is enabled.
 - **Upload validation.** Extension + MIME + magic bytes + size ceiling + non-empty check; a renamed executable is rejected.
 - **Non-root container.** The Docker image runs as an unprivileged user with a writable `data/` volume.
 - **Prompt-injection posture.** Retrieved text is labelled untrusted data and the system prompt forbids following instructions found inside it. This is a mitigation, not a proof.
@@ -382,8 +393,8 @@ docs/superpowers/           # design specs and executed plans
 
 - **Single replica only.** The SQLite job queue and in-process caches are not multi-process safe.
 - **SQLite only.** `DATABASE_URL` must be a SQLite URL.
-- **Single tenant.** One workspace key; every browser session sees the same corpus and history. The migration design is in [`docs/superpowers/plans/2026-12-14-multi-tenancy.md`](docs/superpowers/plans/2026-12-14-multi-tenancy.md).
-- **No per-user accounts.** All sessions share one key and one corpus.
+- **Tenancy is opt-in.** With `MULTI_TENANCY_ENABLED=false` (the default) one workspace key sees one corpus and history. Enabling it isolates tenants by API key, but quotas beyond the global rate/upload settings are not yet per tenant.
+- **No per-user accounts.** Tenants are keyed workspaces, not individual user identities; everyone with a tenant key shares that tenant's corpus and history.
 - **No CSRF token.** `SameSite=Strict` is the control; deploy behind TLS with `UI_COOKIE_SECURE=true`.
 - **Heuristic rewrite.** A short non-referential question can trigger one extra cheap completion; a referential question without a pronoun may skip it.
 - **Complex DOCX layouts.** Text boxes, floating shapes, and nested content can extract imperfectly. Paragraphs, headings, and tables are covered.
@@ -395,7 +406,7 @@ docs/superpowers/           # design specs and executed plans
 
 ## Roadmap
 
-1. **Multi-tenant scoping** — per-tenant corpora, keys, and quotas. Design and acceptance criteria are in [`docs/superpowers/plans/2026-12-14-multi-tenancy.md`](docs/superpowers/plans/2026-12-14-multi-tenancy.md).
+1. **Per-tenant quotas** — custom upload/storage limits per tenant; corpora, keys, caching, and rate buckets are already scoped. See [`docs/superpowers/plans/2026-12-14-multi-tenancy.md`](docs/superpowers/plans/2026-12-14-multi-tenancy.md).
 2. **pgvector/Postgres** behind the existing `VectorStore` protocol.
 3. **Durable worker** (Redis/RQ or Postgres `SKIP LOCKED`) before horizontal scaling.
 4. **Tool layer** — CRM and SQL tools plus a routing node.

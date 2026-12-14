@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.deps import require_auth
 from app.core.security import enforce_rate
+from app.core.tenancy import tenant_bucket
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.answer_service import AnswerService
 
@@ -17,30 +18,32 @@ router = APIRouter()
 async def chat(
     body: ChatRequest,
     request: Request,
-    _: None = Depends(require_auth),
+    tenant_id: str = Depends(require_auth),
 ) -> ChatResponse:
-    enforce_rate(request.app.state.chat_bucket, "single-tenant")
+    enforce_rate(tenant_bucket(request.app, "chat", tenant_id), tenant_id)
     service = AnswerService(
         request.app.state,
         request.app.state.graph,
         request.app.state.conversations,
         request.app.state.settings,
     )
-    return await service.answer(body.question, body.conversation_id)
+    return await service.answer(
+        body.question, body.conversation_id, tenant_id=tenant_id
+    )
 
 
 @router.post("/chat/stream")
 async def chat_stream(
     body: ChatRequest,
     request: Request,
-    _: None = Depends(require_auth),
+    tenant_id: str = Depends(require_auth),
 ) -> StreamingResponse:
     """SSE progress + one final verified answer.
 
     Raw tokens are not streamed: the grounding gate must clear the text before
     the client is allowed to display it.
     """
-    enforce_rate(request.app.state.chat_bucket, "single-tenant")
+    enforce_rate(tenant_bucket(request.app, "chat", tenant_id), tenant_id)
     service = AnswerService(
         request.app.state,
         request.app.state.graph,
@@ -49,7 +52,9 @@ async def chat_stream(
     )
 
     async def events():
-        async for event in service.answer_events(body.question, body.conversation_id):
+        async for event in service.answer_events(
+            body.question, body.conversation_id, tenant_id=tenant_id
+        ):
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(

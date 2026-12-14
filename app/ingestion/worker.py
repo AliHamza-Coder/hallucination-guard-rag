@@ -20,7 +20,7 @@ class Worker:
         session_factory,
         indexer: Indexer,
         poll_s: float = 1.0,
-        on_success: Callable[[], None] | None = None,
+        on_success: Callable[[str], None] | None = None,
     ):
         self.session_factory = session_factory
         self.indexer = indexer
@@ -61,7 +61,7 @@ class Worker:
             result = await asyncio.to_thread(self.indexer.index_document, document_id)
             await asyncio.to_thread(self._succeed, job_id)
             if self.on_success:
-                self.on_success()
+                self.on_success(result.tenant_id)
             self.log.info(
                 "ingest_succeeded",
                 job_id=job_id,

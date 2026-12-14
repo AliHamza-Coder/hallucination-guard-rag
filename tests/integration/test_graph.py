@@ -3,7 +3,7 @@ from app.retrieval.base import SearchHit
 
 
 class FakeRag:
-    def retrieve(self, question):
+    def retrieve(self, question, tenant_id="default"):
         return [
             SearchHit(
                 chunk_id="c1",
@@ -16,7 +16,7 @@ class FakeRag:
 
 
 class EmptyRag:
-    def retrieve(self, question):
+    def retrieve(self, question, tenant_id="default"):
         return []
 
 

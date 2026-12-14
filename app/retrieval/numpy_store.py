@@ -45,15 +45,18 @@ class NumpyCosineStore:
         with self._lock:
             delete_fts(self._conn, document_id)
 
-    def search(self, vector: Sequence[float], k: int) -> list[SearchHit]:
+    def search(
+        self, vector: Sequence[float], k: int, tenant_id: str = "default"
+    ) -> list[SearchHit]:
         query = np.asarray(vector, dtype=np.float32)
         with self._lock:
             rows = self._conn.execute(
                 """
                 SELECT c.id, c.embedding
                 FROM chunks c JOIN documents d ON d.id = c.document_id
-                WHERE d.status = 'ready'
-                """
+                WHERE d.status = 'ready' AND d.tenant_id = ?
+                """,
+                (tenant_id,),
             ).fetchall()
         if not rows:
             return []
@@ -67,14 +70,23 @@ class NumpyCosineStore:
         top_ids = [ids[i] for i in order]
         scores = {ids[i]: float(sims[i]) for i in order}
         with self._lock:
-            hits = load_hits(self._conn, top_ids, scores)
+            hits = load_hits(
+                self._conn, top_ids, scores, tenant_id=tenant_id
+            )
             self._conn.commit()
             return hits
 
-    def keyword_search(self, query: str, k: int) -> list[SearchHit]:
+    def keyword_search(
+        self, query: str, k: int, tenant_id: str = "default"
+    ) -> list[SearchHit]:
         with self._lock:
-            rows = fts_search(self._conn, query, k)
-            hits = load_hits(self._conn, [r[0] for r in rows], dict(rows))
+            rows = fts_search(self._conn, query, k, tenant_id=tenant_id)
+            hits = load_hits(
+                self._conn,
+                [r[0] for r in rows],
+                dict(rows),
+                tenant_id=tenant_id,
+            )
             self._conn.commit()
             return hits
 

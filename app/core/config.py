@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     ui_session_max_age_s: int = 7 * 24 * 3600
     ui_cookie_secure: bool = False
 
+    # When true, tenant API keys scope documents, retrieval, conversations,
+    # caches, and rate limits. APP_API_KEY still maps to the "default" tenant.
+    multi_tenancy_enabled: bool = False
+
     @model_validator(mode="after")
     def _validate_file_types(self) -> Settings:
         enabled = self.file_types

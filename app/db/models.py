@@ -27,13 +27,36 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-class Document(Base):
-    __tablename__ = "documents"
+class Tenant(Base):
+    __tablename__ = "tenants"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    name: Mapped[str] = mapped_column(String(255))
+    api_key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    __table_args__ = (
+        Index(
+            "uq_documents_tenant_sha",
+            "tenant_id",
+            "sha256",
+            unique=True,
+        ),
+        Index("ix_documents_tenant_status", "tenant_id", "status"),
+        Index("ix_documents_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), default="default", server_default="default", index=True
+    )
     filename: Mapped[str] = mapped_column(String(512))
     source_path: Mapped[str] = mapped_column(String(1024))
-    sha256: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
     size_bytes: Mapped[int] = mapped_column(Integer)
     mime: Mapped[str] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
@@ -56,6 +79,9 @@ class Chunk(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), default="default", server_default="default", index=True
+    )
     document_id: Mapped[str] = mapped_column(
         ForeignKey("documents.id", ondelete="CASCADE"), index=True
     )
@@ -73,8 +99,12 @@ class Chunk(Base):
 
 class Job(Base):
     __tablename__ = "jobs"
+    __table_args__ = (Index("ix_jobs_tenant_status", "tenant_id", "status"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), default="default", server_default="default", index=True
+    )
     type: Mapped[str] = mapped_column(String(32), default="ingest")
     document_id: Mapped[str] = mapped_column(
         ForeignKey("documents.id", ondelete="CASCADE"), index=True
@@ -93,8 +123,14 @@ class Job(Base):
 
 class Conversation(Base):
     __tablename__ = "conversations"
+    __table_args__ = (
+        Index("ix_conversations_tenant_created", "tenant_id", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), default="default", server_default="default", index=True
+    )
     title: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     # Nullable only so the 0002 migration can add the column to existing rows

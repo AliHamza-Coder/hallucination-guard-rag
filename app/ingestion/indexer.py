@@ -19,6 +19,7 @@ from app.retrieval.base import VectorRow
 class IndexResult:
     chunks: int
     embedded: int
+    tenant_id: str = "default"
 
 
 class Indexer:
@@ -35,6 +36,7 @@ class Indexer:
                 raise CompanyAIError("unknown_document", "Document not found", 404)
 
             doc.status = "processing"
+            tenant_id = doc.tenant_id
             session.commit()
 
             text, _meta = extract_document(
@@ -69,6 +71,7 @@ class Indexer:
             created: list[tuple[Chunk, str, list[float]]] = []
             for chunk_data, vector in zip(new, embeddings, strict=False):
                 chunk = Chunk(
+                    tenant_id=tenant_id,
                     document_id=document_id,
                     ordinal=chunk_data.ordinal,
                     content=chunk_data.content,
@@ -98,4 +101,8 @@ class Indexer:
                 doc.error = None
                 session.commit()
 
-        return IndexResult(chunks=len(desired_ids), embedded=len(created))
+        return IndexResult(
+            chunks=len(desired_ids),
+            embedded=len(created),
+            tenant_id=tenant_id,
+        )

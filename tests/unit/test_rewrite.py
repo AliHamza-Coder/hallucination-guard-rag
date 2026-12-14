@@ -9,7 +9,7 @@ class RecordingRag:
     def __init__(self):
         self.queries: list[str] = []
 
-    def retrieve(self, question):
+    def retrieve(self, question, tenant_id="default"):
         self.queries.append(question)
         return [
             SearchHit(
