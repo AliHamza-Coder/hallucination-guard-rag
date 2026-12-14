@@ -31,7 +31,8 @@ def ocr_pdf(path: Path, dpi: int = 200) -> tuple[str, int]:
     pages: list[str] = []
     page_count = document.page_count
     try:
-        for page in document:
+        for page_index in range(page_count):
+            page = document.load_page(page_index)
             pixmap = page.get_pixmap(dpi=dpi)
             size: tuple[int, int] = (int(pixmap.width), int(pixmap.height))
             image = Image.frombytes("RGB", size, bytes(pixmap.samples))
