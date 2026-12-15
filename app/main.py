@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.agent.graph import build_graph
 from app.api.routers import chat, conversations, health, ingest
+from app.api.routers import settings as settings_router
 from app.api.routers import ui as ui_router
 from app.core.config import Settings, get_settings
 from app.core.errors import CompanyAIError
@@ -104,6 +105,7 @@ def create_app(
     app.include_router(ingest.router)
     app.include_router(chat.router)
     app.include_router(conversations.router)
+    app.include_router(settings_router.router)
     app.include_router(ui_router.router)
     app.mount(
         "/ui/static",

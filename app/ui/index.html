@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Company AI</title>
-    <link rel="stylesheet" href="/ui/static/styles.css" />
+    <link rel="stylesheet" href="/ui/static/styles.css?v=2" />
   </head>
   <body>
     <div class="app">
@@ -21,6 +21,7 @@
         </div>
         <nav class="conversations" id="conversations" aria-label="Conversations"></nav>
         <div class="sidebar-foot">
+          <button id="toggle-settings" class="btn ghost" type="button">Settings</button>
           <button id="toggle-docs" class="btn ghost" type="button">Documents</button>
           <form method="post" action="/ui/logout">
             <button class="btn ghost" type="submit">Sign out</button>
@@ -65,9 +66,39 @@
         </label>
         <div id="doc-list" class="doc-list"></div>
       </aside>
+
+      <aside class="docs-panel settings-panel" id="settings-panel" hidden>
+        <div class="docs-head">
+          <h2>Settings</h2>
+          <button id="close-settings" class="icon-btn" type="button" aria-label="Close settings">×</button>
+        </div>
+        <div class="settings-scroll">
+          <section class="settings-section">
+            <h3>Company data</h3>
+            <p class="settings-note">
+              <span class="settings-label">Source</span>
+              <span id="settings-source">Local uploads</span>
+            </p>
+            <label class="dropzone" id="settings-dropzone">
+              <input id="settings-file-input" type="file" multiple hidden />
+              <strong>Upload company data</strong>
+              <span id="settings-accept-hint">PDF, DOCX, TXT, MD</span>
+              <span class="muted">Drop files here or click to browse</span>
+            </label>
+            <dl class="settings-grid" id="kb-stats"></dl>
+          </section>
+          <section class="settings-section">
+            <h3>Runtime</h3>
+            <dl class="settings-grid" id="runtime-settings"></dl>
+          </section>
+          <p class="settings-foot">
+            Read-only view. Change optional features in <code>.env</code> and restart the server.
+          </p>
+        </div>
+      </aside>
     </div>
 
     <div id="toasts" class="toasts" aria-live="assertive"></div>
-    <script src="/ui/static/app.js"></script>
+    <script src="/ui/static/app.js?v=2"></script>
   </body>
 </html>

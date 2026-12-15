@@ -7,6 +7,7 @@
     messages: [],
     capabilities: { file_types: ["pdf", "docx", "txt", "md"], max_upload_mb: 25 },
     documents: [],
+    settings: null,
     sending: false,
     streaming: true,
   };
@@ -443,16 +444,65 @@
 
   function applyCapabilities() {
     const types = state.capabilities.file_types || [];
-    $("accept-hint").textContent = types.map((type) => type.toUpperCase()).join(", ");
-    $("file-input").setAttribute(
-      "accept",
-      types.map((type) => `.${type}`).join(",")
+    const hint = types.map((type) => type.toUpperCase()).join(", ");
+    const accept = types.map((type) => `.${type}`).join(",");
+    $("accept-hint").textContent = hint;
+    $("file-input").setAttribute("accept", accept);
+    $("settings-accept-hint").textContent = hint;
+    $("settings-file-input").setAttribute("accept", accept);
+  }
+
+  function settingsRow(label, value) {
+    return [el("dt", { text: label }), el("dd", { text: String(value) })];
+  }
+
+  function renderSettings() {
+    const settings = state.settings;
+    if (!settings) return;
+    $("settings-source").textContent = settings.data_source;
+
+    const knowledgeBase = settings.knowledge_base || {};
+    $("kb-stats").replaceChildren(
+      ...[
+        ["Documents", knowledgeBase.documents ?? 0],
+        ["Chunks", knowledgeBase.chunks ?? 0],
+        ["Ready", knowledgeBase.ready ?? 0],
+        ["Processing", knowledgeBase.processing ?? 0],
+        ["Failed", knowledgeBase.failed ?? 0],
+        ["Stored", formatBytes(knowledgeBase.total_bytes || 0)],
+        ["Upload limit", `${settings.max_upload_mb} MB`],
+        ["File types", (settings.file_types || []).join(", ").toUpperCase()],
+      ].flatMap(([label, value]) => settingsRow(label, value))
     );
+
+    $("runtime-settings").replaceChildren(
+      ...[
+        ["Tenant", settings.tenant_id],
+        [
+          "Embeddings",
+          `${settings.embedding_backend} · ${settings.embedding_model} (${settings.embedding_dim}d)`,
+        ],
+        ["OCR", settings.ocr_enabled ? "On" : "Off"],
+        [
+          "Reranker",
+          settings.rerank_enabled ? `On · ${settings.rerank_model}` : "Off",
+        ],
+        ["Claim verification", settings.claim_verify_enabled ? "On" : "Off"],
+        ["Multi-tenancy", settings.multi_tenancy_enabled ? "On" : "Off"],
+        ["Index worker", settings.worker_enabled ? "On" : "Off"],
+      ].flatMap(([label, value]) => settingsRow(label, value))
+    );
+  }
+
+  async function refreshSettings() {
+    state.settings = await api("/settings");
+    renderSettings();
   }
 
   async function refreshDocuments() {
     state.documents = await api("/documents");
     renderDocuments();
+    if (state.settings) await refreshSettings();
   }
 
   function renderDocuments() {
@@ -597,51 +647,72 @@
     $("toggle-docs").addEventListener("click", () => {
       const panel = $("docs-panel");
       panel.hidden = !panel.hidden;
+      if (!panel.hidden) $("settings-panel").hidden = true;
     });
     $("close-docs").addEventListener("click", () => {
       $("docs-panel").hidden = true;
     });
 
-    const dropzone = $("dropzone");
-    const fileInput = $("file-input");
-    fileInput.addEventListener("change", () => {
-      if (fileInput.files.length) uploadFiles([...fileInput.files]);
-      fileInput.value = "";
+    $("toggle-settings").addEventListener("click", () => {
+      const panel = $("settings-panel");
+      panel.hidden = !panel.hidden;
+      if (!panel.hidden) $("docs-panel").hidden = true;
     });
-    dropzone.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      dropzone.classList.add("dragover");
-    });
-    dropzone.addEventListener("dragleave", () => {
-      dropzone.classList.remove("dragover");
-    });
-    dropzone.addEventListener("drop", (event) => {
-      event.preventDefault();
-      dropzone.classList.remove("dragover");
-      if (event.dataTransfer.files.length) {
-        uploadFiles([...event.dataTransfer.files]);
-      }
+    $("close-settings").addEventListener("click", () => {
+      $("settings-panel").hidden = true;
     });
 
+    function wireUpload(dropzoneId, inputId) {
+      const dropzone = $(dropzoneId);
+      const fileInput = $(inputId);
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files.length) uploadFiles([...fileInput.files]);
+        fileInput.value = "";
+      });
+      dropzone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+      dropzone.addEventListener("dragleave", () => {
+        dropzone.classList.remove("dragover");
+      });
+      dropzone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        dropzone.classList.remove("dragover");
+        if (event.dataTransfer.files.length) {
+          uploadFiles([...event.dataTransfer.files]);
+        }
+      });
+    }
+
+    wireUpload("dropzone", "file-input");
+    wireUpload("settings-dropzone", "settings-file-input");
+
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") $("docs-panel").hidden = true;
+      if (event.key === "Escape") {
+        $("docs-panel").hidden = true;
+        $("settings-panel").hidden = true;
+      }
     });
   }
 
   async function boot() {
     bind();
     try {
-      const [capabilities, conversations, documents] = await Promise.all([
+      const [capabilities, conversations, documents, settings] = await Promise.all([
         api("/capabilities"),
         api("/conversations"),
         api("/documents"),
+        api("/settings"),
       ]);
       state.capabilities = capabilities;
       state.conversations = conversations;
       state.documents = documents;
+      state.settings = settings;
       applyCapabilities();
       renderConversations();
       renderDocuments();
+      renderSettings();
       renderMessages();
     } catch (error) {
       toast(error.message, "error");

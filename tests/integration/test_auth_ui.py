@@ -81,3 +81,14 @@ def test_static_assets_are_served(client):
     styles = client.get("/ui/static/styles.css")
     assert styles.status_code == 200
     assert ".sidebar" in styles.text
+
+
+def test_settings_panel_is_served_with_an_upload_entry(client):
+    assert _login(client).status_code == 303
+    page = client.get("/ui/", follow_redirects=False)
+    assert page.status_code == 200
+    assert 'id="toggle-settings"' in page.text
+    assert 'id="settings-panel"' in page.text
+    assert 'id="settings-file-input"' in page.text
+    assert 'id="kb-stats"' in page.text
+    assert 'id="runtime-settings"' in page.text

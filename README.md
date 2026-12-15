@@ -54,12 +54,14 @@ The one remaining miss is a “Why is the Berlin hotel limit €500?” presuppo
 ### Automated suite
 
 ```bash
-make test        # 173 tests, no network
+make test        # 178 tests, no network
 make lint        # Ruff clean
-make typecheck   # mypy clean across 69 source files
+make typecheck   # mypy clean across 71 source files
 ```
 
 The same frozen lockfile is tested under Python 3.13 in CI.
+
+A Chromium run through the real UI verified the full path: sign in, upload a PDF in **Documents**, watch it move `PROCESSING → READY` (1 chunk), receive a grounded answer citing that file, upload a second file from **Settings**, and see the Settings counters update (`2 → 3` documents, `5 → 6` chunks). Browser console errors: **0**. The Settings screenshot in [Quickstart](#quickstart) comes from that run.
 
 ### Full live hallucination suite
 
@@ -126,6 +128,15 @@ make dev
 ```
 
 Open <http://127.0.0.1:8000/ui>, sign in with `APP_API_KEY`, upload a document, and ask a question. Interactive API docs are at <http://127.0.0.1:8000/docs>.
+
+The UI has two panels:
+
+- **Documents** — upload, watch indexing status, and delete company files.
+- **Settings** — see the active tenant, data source (`Local uploads`), document/chunk counts, upload limits, and whether OCR, the reranker, claim verification, and multi-tenancy are on. The same panel includes an **Upload company data** dropzone. It is read-only by design: change optional features in `.env` and restart the server.
+
+![Settings panel showing the company data source, knowledge-base stats, and runtime flags](docs/assets/ui-settings.png)
+
+If you already ran an older checkout, re-run `make migrate` after pulling. A stale local database keeps the old schema, and the index worker logs `no such column: jobs.tenant_id` until the migration runs. The Docker entrypoint applies migrations automatically; `make dev` does not.
 
 No OpenAI key is needed. The default embedding backend is local `BAAI/bge-small-en-v1.5` (384 dims, CPU). The first upload downloads the model (~65 MB) into `data/models/`; after that it works offline.
 
@@ -296,6 +307,7 @@ All routes except `/health`, `/ready`, `/ui/login`, and `/ui/static/*` require `
 | `PATCH` | `/conversations/{id}` | `200` | Rename a conversation |
 | `DELETE` | `/conversations/{id}` | `204` | Delete a conversation and its messages |
 | `GET` | `/capabilities` | `200` | Enabled file types and upload limit |
+| `GET` | `/settings` | `200` | Read-only tenant, runtime flags, and knowledge-base stats (no secrets) |
 | `GET` | `/health` | `200` | Liveness |
 | `GET` | `/ready` | `200` | Readiness and index stats |
 
