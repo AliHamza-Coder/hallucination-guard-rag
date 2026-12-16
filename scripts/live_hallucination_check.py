@@ -1,12 +1,15 @@
 """Live hallucination check: real Groq chat + real grounding gate.
 
-Dense embeddings are stubbed with a deterministic hashing embedder because this
-machine has no OpenAI key. Hybrid retrieval still uses FTS5 BM25 + RRF + MMR, so
-the answer model, prompt, citation gate, and refusal path are all real.
+By default, dense embeddings are stubbed with a deterministic hashing embedder
+so the check runs without downloading a model. Pass `--real-embeddings` to use
+the configured backend (local fastembed by default). Hybrid retrieval still uses
+FTS5 BM25 + RRF + MMR, so the answer model, prompt, citation gate, and refusal
+path are real either way.
 
 Usage:
     uv run python scripts/live_hallucination_check.py --smoke
     uv run python scripts/live_hallucination_check.py --in-limit 12 --out-limit 10
+    uv run python scripts/live_hallucination_check.py --real-embeddings --in-limit 40 --out-limit 15
 """
 
 from __future__ import annotations

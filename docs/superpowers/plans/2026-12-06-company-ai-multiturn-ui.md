@@ -2,6 +2,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-06-company-ai-multiturn-ui-design.md`
 **Date:** 2026-12-06
+**Status:** Implemented and covered by the test suite. The task list below is preserved as written; it is not a live checklist.
 
 ## Task 1 — File type registry and settings
 
